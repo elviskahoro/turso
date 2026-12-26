@@ -39,6 +39,13 @@ pub(crate) trait Catalog: Send + Sync {
     /// PROCNAMEARGSNSP).
     fn procs_by_name(&self, name: &str) -> Vec<ProcRow>;
 
+    /// Whether the function `oid` is a user PL/pgSQL function, whose
+    /// interpreter evaluates omitted arguments' defaults itself. A catalog
+    /// of built-ins has none.
+    fn is_plpgsql(&self, _oid: Oid) -> bool {
+        false
+    }
+
     /// The pg_operator row `oid` (OPEROID).
     fn operator_by_oid(&self, oid: Oid) -> Option<OperatorRow>;
 

@@ -920,7 +920,11 @@ impl ParseState<'_> {
         }
 
         // The types of the used defaults count for the polymorphic types.
-        let defaults = if detail.ndargs > 0 {
+        // A PL/pgSQL function is the exception: the interpreter evaluates
+        // the omitted arguments' defaults itself (they need not be
+        // constants), so the call keeps only the arguments given.
+        let is_plpgsql = self.catalog.is_plpgsql(detail.funcid);
+        let defaults = if detail.ndargs > 0 && !is_plpgsql {
             self.function_defaults(detail.funcid, detail.ndargs)?
         } else {
             Vec::new()

@@ -102,6 +102,29 @@ pub(crate) fn user_proc_row(function: &SqlFunction) -> ProcRow {
                 .map(|parameter| Cow::Owned(parameter.name.clone().unwrap_or_default()))
                 .collect()
         });
+    // The trailing parameters' DEFAULT expressions, as `pg_get_expr` writes
+    // them, so a call may omit them. Only constant defaults are read back
+    // (see `function_defaults` in the typer).
+    let default_count = parameters
+        .iter()
+        .rev()
+        .take_while(|parameter| parameter.default.is_some())
+        .count();
+    let proargdefaults = (default_count > 0).then(|| {
+        Cow::Owned(
+            parameters[parameters.len() - default_count..]
+                .iter()
+                .map(|parameter| {
+                    parameter
+                        .default
+                        .as_ref()
+                        .expect("a trailing default parameter")
+                        .to_string()
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    });
     ProcRow {
         oid: Oid::try_from(function.oid).expect("the oid of a function is an oid"),
         proname: Cow::Owned(function.name.clone()),
@@ -116,19 +139,24 @@ pub(crate) fn user_proc_row(function: &SqlFunction) -> ProcRow {
             FunctionVolatility::Stable => 's',
             FunctionVolatility::Volatile => 'v',
         },
-        pronargdefaults: 0,
+        pronargdefaults: default_count,
         prorettype: definition.return_type,
         proargtypes: Cow::Owned(definition.argument_types.clone()),
         proallargtypes: None,
         // FIXME(pg-sql-functions): user functions have no OUT parameters yet.
         proargmodes: None,
         proargnames,
-        proargdefaults: None,
+        proargdefaults,
     }
 }
 
 #[turso_macros::delegate(to = Builtins)]
 impl Catalog for PgCatalog {
+    fn is_plpgsql(&self, oid: Oid) -> bool {
+        self.sql_function(oid)
+            .is_some_and(|function| function.definition.is_plpgsql())
+    }
+
     fn reltype_of_stored_table(&self, table: &turso_core::ast::StoredTable) -> Option<Oid> {
         // The catalogs of the frontend are those of the main database.
         if table.database != turso_core::MAIN_DB_ID {
