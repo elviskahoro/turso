@@ -2390,10 +2390,8 @@ fn sql_function_rows(conn: &Connection) -> Vec<Vec<Value>> {
             let definition = &function.definition;
             let row = crate::type_catalog::user_proc_row(function);
             assert!(
-                row.proallargtypes.is_none()
-                    && row.proargmodes.is_none()
-                    && row.proargdefaults.is_none(),
-                "a user function has only IN parameters and no defaults"
+                row.proallargtypes.is_none() && row.proargmodes.is_none(),
+                "a user function has only IN parameters"
             );
             let argument_types = row
                 .proargtypes
@@ -2433,7 +2431,9 @@ fn sql_function_rows(conn: &Connection) -> Vec<Vec<Value>> {
                 Value::Null,                                              // proallargtypes
                 Value::Null,                                              // proargmodes
                 argument_names,                                           // proargnames
-                Value::Null,                                              // proargdefaults
+                row.proargdefaults.map_or(Value::Null, |defaults| {
+                    Value::build_text(defaults.into_owned())
+                }), // proargdefaults
                 Value::Null,                                              // protrftypes
                 Value::build_text(definition.source.clone()),             // prosrc
                 Value::Null,                                              // probin
