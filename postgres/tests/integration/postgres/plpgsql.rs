@@ -230,3 +230,50 @@ fn plpgsql_dbos_enqueue_and_send_message(db: TempDatabase) {
         "{debug}"
     );
 }
+
+/// Regression for fork fix 7168fa1: scanning `pg_proc` must not panic when a
+/// user function has DEFAULT parameters (DBOS `enqueue_workflow` has fifteen).
+#[turso_macros::test]
+fn pg_proc_lists_default_parameters_for_plpgsql_functions(db: TempDatabase) {
+    let conn = db.connect_postgres();
+    conn.execute(
+        "CREATE FUNCTION with_defaults(
+             required int,
+             opt_a text DEFAULT 'a',
+             opt_b int DEFAULT 42
+         ) RETURNS int LANGUAGE plpgsql AS $$
+         BEGIN RETURN COALESCE(opt_b, 0); END;
+         $$",
+    )
+    .unwrap();
+    assert_eq!(
+        rows(
+            &conn,
+            "SELECT proname, pronargs::text, pronargdefaults::text \
+             FROM pg_proc WHERE proname = 'with_defaults'"
+        ),
+        "with_defaults|3|2"
+    );
+    let proargdefaults = rows(
+        &conn,
+        "SELECT proargdefaults FROM pg_proc WHERE proname = 'with_defaults'",
+    );
+    assert!(
+        proargdefaults.contains("42") && proargdefaults.contains("'a'"),
+        "proargdefaults text: {proargdefaults}"
+    );
+    // A full-table read is what used to panic before 7168fa1.
+    assert!(
+        rows(
+            &conn,
+            "SELECT count(*)::text FROM pg_proc WHERE pronargdefaults > 0"
+        )
+        .parse::<i64>()
+        .unwrap()
+        >= 1
+    );
+    assert_eq!(
+        rows(&conn, "SELECT with_defaults(1)"),
+        "42"
+    );
+}
