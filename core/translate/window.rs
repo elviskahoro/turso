@@ -567,6 +567,7 @@ fn rewrite_expr_referencing_current_window(
             name: _name,
             distinctness: _distinctness,
             schema_expr: _schema_expr,
+            ..
         } => {
             let evaluate_args_after_buffer = window_function_uses_subtypes(func);
             for arg in args.iter_mut() {
@@ -586,6 +587,7 @@ fn rewrite_expr_referencing_current_window(
             filter_over,
             name: _name,
             schema_expr: _schema_expr,
+            ..
         } => filter_over,
         _ => unreachable!("only functions can reference windows"),
     };
@@ -3304,11 +3306,13 @@ fn emit_function_step(
                 within_group: _within_group,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => args.iter().map(|a| (**a).clone()).collect(),
             Expr::FunctionCallStar {
                 name: _name,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => vec![],
             _ => unreachable!("window functions are FunctionCall or FunctionCallStar expressions"),
         };
@@ -3470,11 +3474,13 @@ fn emit_function_inverse(
                 within_group: _within_group,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => args.iter().map(|a| (**a).clone()).collect(),
             Expr::FunctionCallStar {
                 name: _name,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => vec![],
             _ => unreachable!("window functions are FunctionCall or FunctionCallStar expressions"),
         };
@@ -3601,6 +3607,7 @@ fn emit_lag_lead_lookup(
                 within_group: _within_group,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => args.iter().map(|a| a.as_ref()).collect(),
             _ => unreachable!("lag / lead are always Expr::FunctionCall"),
         };
@@ -3746,6 +3753,7 @@ fn emit_first_value_nth_value_lookup(
                 within_group: _within_group,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => args.iter().map(|a| a.as_ref()).collect(),
             _ => unreachable!("first_value / nth_value are always Expr::FunctionCall"),
         };

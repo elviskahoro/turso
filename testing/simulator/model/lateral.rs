@@ -405,5 +405,6 @@ fn function_call(name: &str, args: Vec<ast::Expr>) -> ast::Expr {
             over_clause: None,
         },
         schema_expr: Default::default(),
+        arg_names: vec![],
     }
 }

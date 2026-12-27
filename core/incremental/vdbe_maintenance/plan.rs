@@ -1997,6 +1997,7 @@ mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         }
     }
 
@@ -2017,6 +2018,7 @@ mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         }
     }
 

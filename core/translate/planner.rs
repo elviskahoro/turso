@@ -90,6 +90,7 @@ pub(crate) fn add_aggregate(
             order_by,
             within_group,
             schema_expr: _schema_expr,
+            ..
         } => (
             name,
             args.as_slice(),
@@ -102,6 +103,7 @@ pub(crate) fn add_aggregate(
             name,
             filter_over,
             schema_expr: _schema_expr,
+            ..
         } => (name, &[][..], None, filter_over, &[][..], &[][..]),
         _ => unreachable!("an aggregate call is a function call"),
     };
@@ -160,6 +162,7 @@ pub(super) fn link_window_function(
             order_by,
             within_group,
             schema_expr: _schema_expr,
+            ..
         } => (
             name,
             args.len(),
@@ -172,6 +175,7 @@ pub(super) fn link_window_function(
             name,
             filter_over,
             schema_expr: _schema_expr,
+            ..
         } => (name, 0, None, filter_over, &[][..], &[][..]),
         _ => return Ok(()),
     };

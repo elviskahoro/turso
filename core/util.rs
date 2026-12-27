@@ -334,6 +334,7 @@ pub(crate) fn try_substitute_parameters(
             within_group,
             filter_over,
             schema_expr,
+            arg_names,
         } => {
             let mut substituted = Vec::new();
             for arg in args {
@@ -347,6 +348,7 @@ pub(crate) fn try_substitute_parameters(
                 within_group: within_group.clone(),
                 filter_over: filter_over.clone(),
                 schema_expr: *schema_expr,
+                arg_names: arg_names.clone(),
             }))
         }
         Expr::Parameter(parameter) => {
@@ -376,6 +378,7 @@ pub(crate) fn try_capture_parameters(pattern: &Expr, query: &Expr) -> Option<Has
                 within_group: within1,
                 filter_over: filter1,
                 schema_expr: _,
+                ..
             },
             Expr::FunctionCall {
                 name: name2,
@@ -385,6 +388,7 @@ pub(crate) fn try_capture_parameters(pattern: &Expr, query: &Expr) -> Option<Has
                 within_group: within2,
                 filter_over: filter2,
                 schema_expr: _,
+                ..
             },
         ) => {
             if !name1.as_str().eq_ignore_ascii_case(name2.as_str()) {
@@ -489,6 +493,7 @@ pub(crate) fn try_capture_parameters_column_agnostic(
             within_group: pattern_within,
             filter_over: pattern_filter,
             schema_expr: _,
+            ..
         },
         Expr::FunctionCall {
             name: query_name,
@@ -498,6 +503,7 @@ pub(crate) fn try_capture_parameters_column_agnostic(
             within_group: query_within,
             filter_over: query_filter,
             schema_expr: _,
+            ..
         },
     ) = (pattern, query)
     else {
@@ -708,6 +714,7 @@ fn exprs_match(
                 within_group: within1,
                 filter_over: filter1,
                 schema_expr: _,
+                ..
             },
             Expr::FunctionCall {
                 name: name2,
@@ -717,6 +724,7 @@ fn exprs_match(
                 within_group: within2,
                 filter_over: filter2,
                 schema_expr: _,
+                ..
             },
         ) => {
             let sorted_columns_match =
@@ -745,11 +753,13 @@ fn exprs_match(
                 name: name1,
                 filter_over: filter1,
                 schema_expr: _,
+                ..
             },
             Expr::FunctionCallStar {
                 name: name2,
                 filter_over: filter2,
                 schema_expr: _,
+                ..
             },
         ) => {
             name1.as_str().eq_ignore_ascii_case(name2.as_str())
@@ -2965,6 +2975,7 @@ pub mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         };
         let func2 = Expr::FunctionCall {
             name: Name::exact("sum".to_string()),
@@ -2977,6 +2988,7 @@ pub mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         };
         assert!(exprs_are_equivalent(&func1, &func2));
 
@@ -2991,6 +3003,7 @@ pub mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         };
         assert!(!exprs_are_equivalent(&func1, &func3));
     }
@@ -3008,6 +3021,7 @@ pub mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         };
         let sum_distinct = Expr::FunctionCall {
             name: Name::exact("SUM".to_string()),
@@ -3020,6 +3034,7 @@ pub mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         };
         assert!(!exprs_are_equivalent(&sum, &sum_distinct));
     }
@@ -3194,6 +3209,7 @@ pub mod tests {
                         over_clause: None,
                     },
                     schema_expr: Default::default(),
+                    arg_names: vec![],
                 },
                 Expr::Case {
                     base: Some(b(col(1))),

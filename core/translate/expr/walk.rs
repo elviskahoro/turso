@@ -685,11 +685,13 @@ pub(super) fn expr_contains_function(
                 within_group: _within_group,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => catalog.resolve_function(name.as_str(), args.len())?,
             ast::Expr::FunctionCallStar {
                 name,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => catalog.resolve_function(name.as_str(), 0)?,
             ast::Expr::Typed(typed) => {
                 if matches_typed(typed) {
@@ -802,6 +804,7 @@ mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         }
     }
 

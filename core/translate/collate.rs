@@ -1414,6 +1414,7 @@ mod tests {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         };
         assert_eq!(
             comparison_collation(

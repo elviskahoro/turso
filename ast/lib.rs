@@ -593,6 +593,12 @@ pub enum Expr {
         /// The schema expression that holds the call. Name binding sets it.
         #[cfg_attr(feature = "serde", serde(default))]
         schema_expr: SchemaExprCall,
+        /// When non-empty, parallel to `args`: `None` is positional, `Some` is named.
+        #[cfg_attr(
+            feature = "serde",
+            serde(default, skip_serializing_if = "Vec::is_empty")
+        )]
+        arg_names: Vec<Option<String>>,
     },
     /// Function call expression with '*' as arg
     FunctionCallStar {

@@ -869,6 +869,7 @@ fn translate_function_call_expr(
         order_by: _,
         within_group: _,
         schema_expr,
+        ..
     } = expr
     else {
         unreachable!("translate_function_call_expr expects Expr::FunctionCall");
@@ -1692,6 +1693,7 @@ fn translate_function_call_star_expr(
         order_by: vec![],
         within_group: vec![],
         schema_expr: *schema_expr,
+        arg_names: vec![],
     };
     translate_expr(
         program,

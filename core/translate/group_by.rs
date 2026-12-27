@@ -587,6 +587,7 @@ fn can_return_json_subtype(expr: &ast::Expr) -> bool {
                 within_group: _within_group,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => matches!(
                 crate::function::Func::resolve_function(name.as_str(), args.len()),
                 Ok(Some(crate::function::Func::Json(_)))

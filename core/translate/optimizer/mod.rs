@@ -921,6 +921,7 @@ fn transform_match_to_fts_match(
                             over_clause: None,
                         },
                         schema_expr: Default::default(),
+                        arg_names: vec![],
                     };
                     if *not {
                         // For NOT MATCH, just wrap the whole thing in a unary NOT
@@ -5282,6 +5283,7 @@ mod tests {
             within_group: vec![],
             filter_over: no_tail(),
             schema_expr: Default::default(),
+            arg_names: vec![],
         }
     }
 

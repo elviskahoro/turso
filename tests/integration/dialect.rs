@@ -2412,6 +2412,7 @@ mod typing {
                 over_clause: None,
             },
             schema_expr: Default::default(),
+            arg_names: vec![],
         };
         let one = || Box::new(Expr::Literal(Literal::Numeric("1".to_string())));
         Some(match id.0 {

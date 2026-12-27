@@ -935,6 +935,7 @@ impl WriteSql for Expr {
                 within_group,
                 filter_over,
                 schema_expr: _,
+                arg_names: _,
             } => {
                 name.write_sql(s, context)?;
                 s.punct("(")?;

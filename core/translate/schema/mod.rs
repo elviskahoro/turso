@@ -293,6 +293,7 @@ fn resolve_check_expr_type(
             within_group: _within_group,
             filter_over: _filter_over,
             schema_expr: _schema_expr,
+            ..
         } => {
             if let Some(func) = resolver.resolve_function(name.as_str(), args.len())? {
                 resolve_func_return_type(&func, name.as_str(), args, columns, resolver)
@@ -309,6 +310,7 @@ fn resolve_check_expr_type(
             name,
             filter_over: _filter_over,
             schema_expr: _schema_expr,
+            ..
         } => {
             if let Some(func) = resolver.resolve_function(name.as_str(), 0)? {
                 resolve_func_return_type(&func, name.as_str(), &[], columns, resolver)
@@ -571,6 +573,7 @@ fn validate_check_types_in_expr(
             within_group: _within_group,
             filter_over: _filter_over,
             schema_expr: _schema_expr,
+            ..
         } => {
             for arg in args {
                 validate_check_types_in_expr(arg, columns, resolver)?;

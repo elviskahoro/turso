@@ -270,10 +270,26 @@ fn pg_proc_lists_default_parameters_for_plpgsql_functions(db: TempDatabase) {
         )
         .parse::<i64>()
         .unwrap()
-        >= 1
+            >= 1
     );
-    assert_eq!(
-        rows(&conn, "SELECT with_defaults(1)"),
-        "42"
-    );
+    assert_eq!(rows(&conn, "SELECT with_defaults(1)"), "42");
+}
+
+/// Named notation for a trailing argument (`workflow_id := ...`) must parse and
+/// run like a positional call (dbos-on-turso issue #134).
+#[turso_macros::test]
+fn plpgsql_function_accepts_named_notation_in_calls(db: TempDatabase) {
+    let conn = db.connect_postgres();
+    conn.execute(
+        "CREATE FUNCTION pick(
+             required int,
+             label text DEFAULT 'none',
+             tag int DEFAULT 0
+         ) RETURNS text LANGUAGE plpgsql AS $$
+         BEGIN RETURN label || ':' || tag::text; END;
+         $$",
+    )
+    .unwrap();
+    assert_eq!(rows(&conn, "SELECT pick(1, tag := 7)"), "none:7");
+    assert_eq!(rows(&conn, "SELECT pick(1, label := 'x', tag := 3)"), "x:3");
 }

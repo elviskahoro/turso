@@ -2005,11 +2005,13 @@ pub(super) fn aggregate_call_name<'a>(expr: &'a ast::Expr, resolver: &Resolver) 
             order_by: _order_by,
             within_group,
             schema_expr: _schema_expr,
+            ..
         } => (name, args.len(), filter_over, within_group.as_slice()),
         ast::Expr::FunctionCallStar {
             name,
             filter_over,
             schema_expr: _schema_expr,
+            ..
         } => (name, 0, filter_over, &[][..]),
         // The typer chose an aggregate function. The node has the function, not its name.
         ast::Expr::Typed(typed) if matches!(**typed, ast::Typed::Aggregate { .. }) => {

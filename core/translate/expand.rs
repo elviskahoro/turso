@@ -1319,6 +1319,7 @@ fn parse_function_table(
             over_clause: None,
         },
         schema_expr: Default::default(),
+        arg_names: vec![],
     };
     let Expr::FunctionCall { args, .. } = &mut call else {
         unreachable!("the call was just made");

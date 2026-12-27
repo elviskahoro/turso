@@ -154,6 +154,7 @@ fn call(function: &str, args: Vec<Expr>) -> Expr {
             over_clause: None,
         },
         schema_expr: Default::default(),
+        arg_names: vec![],
     }
 }
 

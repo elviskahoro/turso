@@ -3405,7 +3405,7 @@ impl PostgreSQLTranslator {
         let args = func_call
             .args
             .iter()
-            .map(|arg| self.translate_expr(arg).map(Box::new))
+            .map(|arg| self.translate_func_call_argument(arg).map(Box::new))
             .collect::<Result<_, _>>()?;
         let alias = range_func
             .alias
@@ -4349,6 +4349,24 @@ impl PostgreSQLTranslator {
         self.translate_expr(&condition)
     }
 
+    /// Translates one argument of a function call. Named notation (`name => expr`)
+    /// is accepted here; the typer still resolves the function by position.
+    fn translate_func_call_argument(
+        &self,
+        arg: &pg_query::protobuf::Node,
+    ) -> Result<ast::Expr, ParseError> {
+        use pg_query::protobuf::node::Node;
+        match &arg.node {
+            Some(Node::NamedArgExpr(named)) => {
+                let inner = named.arg.as_ref().ok_or_else(|| {
+                    ParseError::internal_error("NamedArgExpr missing arg".to_string())
+                })?;
+                self.translate_expr(inner)
+            }
+            _ => self.translate_expr(arg),
+        }
+    }
+
     /// Translates a function call. The typer resolves the name in pg_proc.
     fn translate_func_call(
         &self,
@@ -4383,11 +4401,22 @@ impl PostgreSQLTranslator {
                 schema_expr: Default::default(),
             });
         }
-        let args = func_call
-            .args
-            .iter()
-            .map(|arg| self.translate_expr(arg).map(Box::new))
-            .collect::<Result<_, _>>()?;
+        let mut args = Vec::with_capacity(func_call.args.len());
+        let mut arg_names = Vec::with_capacity(func_call.args.len());
+        for arg in &func_call.args {
+            use pg_query::protobuf::node::Node;
+            let name = match arg.node.as_ref() {
+                Some(Node::NamedArgExpr(named)) => Some(named.name.clone()),
+                _ => None,
+            };
+            args.push(Box::new(self.translate_func_call_argument(arg)?));
+            arg_names.push(name);
+        }
+        let arg_names = if arg_names.iter().any(|name| name.is_some()) {
+            arg_names
+        } else {
+            Vec::new()
+        };
         let order = self.translate_order_by(&func_call.agg_order)?;
         let (order_by, within_group) = if func_call.agg_within_group {
             (vec![], order)
@@ -4404,6 +4433,7 @@ impl PostgreSQLTranslator {
             within_group,
             filter_over,
             schema_expr: Default::default(),
+            arg_names,
         };
         // Stored expressions print such a call in SQL syntax again: `EXTRACT(year FROM d)`.
         if func_call.funcformat() == pg_query::protobuf::CoercionForm::CoerceSqlSyntax {
@@ -9290,6 +9320,7 @@ fn function_call(name: &str, args: Vec<ast::Expr>) -> ast::Expr {
             over_clause: None,
         },
         schema_expr: Default::default(),
+        arg_names: vec![],
     }
 }
 

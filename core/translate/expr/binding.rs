@@ -1798,6 +1798,7 @@ fn bind_typed_call(
             within_group,
             filter_over,
             schema_expr: _schema_expr,
+            ..
         } => (
             false,
             filter_over.over_clause.is_some(),
@@ -1809,6 +1810,7 @@ fn bind_typed_call(
             name,
             filter_over,
             schema_expr: _schema_expr,
+            ..
         } => (
             true,
             filter_over.over_clause.is_some(),
@@ -2075,6 +2077,7 @@ fn bind_typed_aggregate(
                 within_group,
                 filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => (
                 name,
                 false,
@@ -2088,6 +2091,7 @@ fn bind_typed_aggregate(
                 name,
                 filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => (name, true, None, vec![], vec![], vec![], filter_over),
             _ => unreachable!("the typer keeps the call node of an aggregate"),
         };
@@ -3360,6 +3364,7 @@ fn expand_star_arguments(
                         order_by: vec![],
                         within_group: vec![],
                         schema_expr: *schema_expr,
+                        arg_names: vec![],
                     };
                 }
             }
@@ -3391,6 +3396,7 @@ fn function_call_error(
             within_group,
             distinctness: _distinctness,
             schema_expr: _schema_expr,
+            ..
         } => (
             name,
             args.as_slice(),
@@ -3402,6 +3408,7 @@ fn function_call_error(
             name,
             filter_over,
             schema_expr: _schema_expr,
+            ..
         } => (name, &[][..], filter_over, false, false),
         _ => return None,
     };
@@ -3524,11 +3531,13 @@ fn not_valid_in_schema(
             within_group: _within_group,
             filter_over: _filter_over,
             schema_expr: _schema_expr,
+            ..
         } => (name, args.as_slice()),
         Expr::FunctionCallStar {
             name,
             filter_over: _filter_over,
             schema_expr: _schema_expr,
+            ..
         } => (name, &[][..]),
         _ => return Ok(()),
     };
@@ -3562,6 +3571,7 @@ pub(super) fn is_window_function_call(expr: &Expr, resolver: &Resolver<'_>) -> b
             order_by: _order_by,
             within_group: _within_group,
             schema_expr: _schema_expr,
+            ..
         } => {
             filter_over.over_clause.is_some()
                 || matches!(
@@ -3573,6 +3583,7 @@ pub(super) fn is_window_function_call(expr: &Expr, resolver: &Resolver<'_>) -> b
             name,
             filter_over,
             schema_expr: _schema_expr,
+            ..
         } => {
             filter_over.over_clause.is_some()
                 || matches!(
@@ -3607,6 +3618,7 @@ fn function_call_parts(expr: &mut Expr) -> (CallParts<'_>, Option<&mut ast::Over
             name: _name,
             distinctness: _distinctness,
             schema_expr: _schema_expr,
+            ..
         } => (
             args.as_mut_slice(),
             filter_over,
@@ -3617,6 +3629,7 @@ fn function_call_parts(expr: &mut Expr) -> (CallParts<'_>, Option<&mut ast::Over
             filter_over,
             name: _name,
             schema_expr: _schema_expr,
+            ..
         } => (&mut [][..], filter_over, &mut [][..], &mut [][..]),
         _ => unreachable!("not a function call: {expr:?}"),
     };

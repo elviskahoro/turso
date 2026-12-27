@@ -452,6 +452,8 @@ struct CallParts<'a> {
     funcname: &'a str,
     /// The typed arguments. The WITHIN GROUP arguments follow the direct arguments.
     fargs: Vec<Expr>,
+    /// Parallel to the leading entries of `fargs` before WITHIN GROUP args are appended.
+    arg_names: Vec<Option<String>>,
     agg_star: bool,
     agg_distinct: bool,
     /// The number of ORDER BY or WITHIN GROUP terms.
@@ -511,6 +513,7 @@ impl ParseState<'_> {
             mut within_group,
             filter_over,
             schema_expr,
+            arg_names,
             agg_star,
         ) = match std::mem::take(node) {
             Expr::FunctionCall {
@@ -521,6 +524,7 @@ impl ParseState<'_> {
                 within_group,
                 filter_over,
                 schema_expr,
+                arg_names,
             } => (
                 name,
                 distinctness,
@@ -529,6 +533,7 @@ impl ParseState<'_> {
                 within_group,
                 filter_over,
                 schema_expr,
+                arg_names,
                 false,
             ),
             Expr::FunctionCallStar {
@@ -543,6 +548,7 @@ impl ParseState<'_> {
                 Vec::new(),
                 filter_over,
                 schema_expr,
+                vec![],
                 true,
             ),
             other => {
@@ -561,6 +567,7 @@ impl ParseState<'_> {
         let resolved = self.parse_func_or_column(CallParts {
             funcname: name.as_str(),
             fargs,
+            arg_names,
             agg_star,
             agg_distinct,
             agg_order_len: if agg_within_group {
@@ -661,6 +668,7 @@ impl ParseState<'_> {
                 within_group,
                 filter_over,
                 schema_expr,
+                arg_names: vec![],
             }
         };
         Ok(chosen)
@@ -670,7 +678,8 @@ impl ParseState<'_> {
     fn parse_func_or_column(&mut self, parts: CallParts<'_>) -> Result<ResolvedCall> {
         let CallParts {
             funcname: funcname_text,
-            fargs,
+            mut fargs,
+            arg_names,
             agg_star,
             agg_distinct,
             agg_order_len,
@@ -688,6 +697,9 @@ impl ParseState<'_> {
         };
         if fargs.len() > FUNC_MAX_ARGS {
             return Err(too_many_arguments());
+        }
+        if arg_names.iter().any(|name| name.is_some()) {
+            fargs = self.reorder_named_call_arguments(funcname, fargs, &arg_names)?;
         }
         // A void argument is no argument. A JDBC driver sends one for a procedure's result.
         let mut actual_arg_types: Vec<Oid> = Vec::with_capacity(fargs.len());
@@ -1155,6 +1167,128 @@ impl ParseState<'_> {
         }
         Ok(defaults)
     }
+
+    /// Expands named and positional notation into one argument per parameter,
+    /// inserting defaults for omitted parameters that have them.
+    fn reorder_named_call_arguments(
+        &mut self,
+        funcname: QualifiedName<'_>,
+        fargs: Vec<Expr>,
+        arg_names: &[Option<String>],
+    ) -> Result<Vec<Expr>> {
+        use crate::typing::namespace::funcname_get_candidates;
+        if arg_names.len() != fargs.len() {
+            return Err(Report::internal("named argument count mismatch").into());
+        }
+        let candidates = funcname_get_candidates(
+            &*self.catalog,
+            &*self.env,
+            &self.path,
+            funcname,
+            None,
+            false,
+            false,
+            false,
+        )?;
+        let mut last_error: Option<LimboError> = None;
+        for candidate in candidates {
+            let Ok(pform) = self.proc_row(candidate.oid) else {
+                continue;
+            };
+            match fill_named_function_arguments(self, &pform, fargs.clone(), arg_names) {
+                Ok(reordered) => return Ok(reordered),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            Report::new(
+                errcodes::ERRCODE_UNDEFINED_FUNCTION,
+                format!("function {funcname} does not exist"),
+            )
+            .into()
+        }))
+    }
+}
+
+fn fill_named_function_arguments(
+    typer: &mut ParseState,
+    pform: &super::catalog::ProcRow,
+    fargs: Vec<Expr>,
+    arg_names: &[Option<String>],
+) -> Result<Vec<Expr>> {
+    let pronargs = pform.proargtypes.len();
+    let names = pform
+        .proargnames
+        .as_ref()
+        .filter(|names| names.len() == pronargs)
+        .ok_or_else(|| {
+            Report::new(
+                errcodes::ERRCODE_UNDEFINED_FUNCTION,
+                "function has no parameter names",
+            )
+        })?;
+    let mut filled: Vec<Option<Expr>> = vec![None; pronargs];
+    let mut next_positional = 0usize;
+    for (arg, name) in fargs.into_iter().zip(arg_names) {
+        match name {
+            None => {
+                while next_positional < pronargs && filled[next_positional].is_some() {
+                    next_positional += 1;
+                }
+                if next_positional >= pronargs {
+                    return Err(too_many_arguments());
+                }
+                filled[next_positional] = Some(arg);
+                next_positional += 1;
+            }
+            Some(name) => {
+                let index = names
+                    .iter()
+                    .position(|param| param.as_ref() == name)
+                    .ok_or_else(|| {
+                        Report::new(
+                            errcodes::ERRCODE_UNDEFINED_OBJECT,
+                            format!("parameter \"{name}\" does not exist"),
+                        )
+                    })?;
+                if filled[index].is_some() {
+                    return Err(Report::new(
+                        errcodes::ERRCODE_AMBIGUOUS_FUNCTION,
+                        format!("parameter \"{name}\" specified more than once"),
+                    )
+                    .into());
+                }
+                filled[index] = Some(arg);
+            }
+        }
+    }
+    let first_default = pronargs.saturating_sub(pform.pronargdefaults);
+    let trailing_defaults = if pform.pronargdefaults > 0 {
+        typer.function_defaults(pform.oid, pform.pronargdefaults)?
+    } else {
+        Vec::new()
+    };
+    let mut out = Vec::with_capacity(pronargs);
+    for index in 0..pronargs {
+        if let Some(arg) = filled[index].take() {
+            out.push(arg);
+        } else if index >= first_default {
+            let offset = index - first_default;
+            out.push(
+                trailing_defaults
+                    .get(offset)
+                    .cloned()
+                    .ok_or_else(|| Report::internal("missing default for parameter"))?,
+            );
+        } else {
+            return Err(Report::new(
+                errcodes::ERRCODE_UNDEFINED_FUNCTION,
+                "not enough arguments for function",
+            )
+            .into());
+        }
+    }
+    Ok(out)
 }
 
 /// Parses a `, `-separated list of NULL, true, false, numbers and quoted strings.

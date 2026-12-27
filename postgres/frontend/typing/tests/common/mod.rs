@@ -466,6 +466,7 @@ pub(super) fn call_with(name: &str, args: Vec<Expr>, parts: CallParts) -> Expr {
             over_clause: None,
         },
         schema_expr: Default::default(),
+        arg_names: vec![],
     }
 }
 

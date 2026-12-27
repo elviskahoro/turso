@@ -4761,6 +4761,7 @@ impl Aggregate {
                 within_group: _within_group,
                 filter_over: _filter_over,
                 schema_expr: _schema_expr,
+                ..
             } => order_by,
             ast::Expr::Typed(typed) => {
                 let ast::Typed::Aggregate { order_by, .. } = &**typed else {

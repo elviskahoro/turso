@@ -1090,6 +1090,7 @@ fn compose_update_set_clause(existing: &mut UpdateSetClause, expr: Box<Expr>) {
                     over_clause: None,
                 },
                 schema_expr: Default::default(),
+                arg_names: vec![],
             });
             return;
         }
