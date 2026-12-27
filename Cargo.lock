@@ -7239,6 +7239,7 @@ dependencies = [
  "tracing-subscriber",
  "turso_core",
  "turso_parser",
+ "turso_shell",
  "turso_sqlite",
  "turso_sync_engine",
  "validator",
@@ -7623,6 +7624,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "turso_shell"
+version = "0.9.0-pre.10"
+dependencies = [
+ "cfg-if",
+ "clap",
+ "clap_complete",
+ "comfy-table",
+ "dirs 5.0.1",
+ "libc",
+ "nu-ansi-term",
+ "rustyline",
+ "schemars 0.8.22",
+ "serde",
+ "syntect",
+ "toml 0.8.22",
+ "tracing",
+ "turso_core",
+ "validator",
+]
+
+[[package]]
 name = "turso_sqlite"
 version = "0.9.0-pre.10"
 dependencies = [
@@ -7773,7 +7795,6 @@ dependencies = [
  "comfy-table",
  "ctrlc",
  "dirs 5.0.1",
- "include_dir",
  "libc",
  "limbo_completion",
  "mimalloc",
@@ -7794,6 +7815,7 @@ dependencies = [
  "turso_pg_parser",
  "turso_pg_scanner",
  "turso_pg_server",
+ "turso_shell",
  "validator",
  "windows-sys 0.61.2",
 ]

@@ -15,7 +15,6 @@ use syntect::parsing::{Scope, SyntaxSet};
 use syntect::util::{as_24_bit_terminal_escaped, LinesWithEndings};
 use turso_core::Connection;
 
-use crate::commands::CommandParser;
 use crate::config::{HighlightConfig, CONFIG_DIR};
 use crate::dot_command::tokenize_dot_command;
 
@@ -29,9 +28,9 @@ macro_rules! try_result {
 }
 
 #[derive(Helper, Completer, Hinter, Validator)]
-pub struct LimboHelper {
+pub struct LimboHelper<C: Parser + Send + Sync + 'static> {
     #[rustyline(Completer)]
-    completer: SqlCompleter<CommandParser>,
+    completer: SqlCompleter<C>,
     syntax_set: SyntaxSet,
     theme_set: ThemeSet,
     syntax_config: HighlightConfig,
@@ -39,7 +38,7 @@ pub struct LimboHelper {
     hinter: HistoryHinter,
 }
 
-impl LimboHelper {
+impl<C: Parser + Send + Sync + 'static> LimboHelper<C> {
     pub fn new(conn: Arc<Connection>, syntax_config: Option<HighlightConfig>) -> Self {
         // Load only predefined syntax
         let ps = from_uncompressed_data(include_bytes!(concat!(
@@ -55,7 +54,7 @@ impl LimboHelper {
             }
         }
         LimboHelper {
-            completer: SqlCompleter::new(conn),
+            completer: SqlCompleter::<C>::new(conn),
             syntax_set: ps,
             theme_set: ts,
             syntax_config: syntax_config.unwrap_or_default(),
@@ -64,7 +63,7 @@ impl LimboHelper {
     }
 }
 
-impl Highlighter for LimboHelper {
+impl<C: Parser + Send + Sync + 'static> Highlighter for LimboHelper<C> {
     fn highlight<'l>(&self, line: &'l str, pos: usize) -> std::borrow::Cow<'l, str> {
         let _ = pos;
         if self.syntax_config.enable {

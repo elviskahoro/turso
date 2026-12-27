@@ -1,11 +1,11 @@
-pub(crate) fn tokenize_dot_command(line: &str) -> (Vec<String>, Option<char>) {
+pub fn tokenize_dot_command(line: &str) -> (Vec<String>, Option<char>) {
     let (args, quote) = tokenize_dot_command_spans(line);
     (args.into_iter().map(|(arg, _)| arg).collect(), quote)
 }
 
 /// Splits `line` as `tokenize_dot_command` does, and also returns for each
 /// argument the byte range of `line` that it comes from, quotes included.
-pub(crate) fn tokenize_dot_command_spans(
+pub fn tokenize_dot_command_spans(
     line: &str,
 ) -> (Vec<(String, std::ops::Range<usize>)>, Option<char>) {
     let mut args = Vec::new();

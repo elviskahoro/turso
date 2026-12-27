@@ -1,34 +1,21 @@
 // tursopg — PostgreSQL-compatible micro database CLI
 #![allow(clippy::arc_with_non_send_sync)]
 
-#[path = "../../cli/config/mod.rs"]
-mod config;
-#[path = "../../cli/dot_command.rs"]
-mod dot_command;
-#[path = "../../cli/helper.rs"]
-mod helper;
-
-// Stubs for shared modules that reference crate-level types from the tursodb binary.
-// tursopg doesn't use these codepaths, but the types must exist so shared code compiles.
+// Stubs for dot-command completion in the shared REPL helper.
 mod commands {
     #[derive(clap::Parser, Debug)]
     #[command(name = "tursopg-stub", disable_help_flag(true))]
     pub struct CommandParser {}
 }
-mod input {
-    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-    #[allow(dead_code)]
-    pub(crate) enum OutputMode {
-        List,
-        Pretty,
-        Line,
-    }
-}
 
 use clap::Parser;
 use comfy_table::{Attribute, Cell, CellAlignment, ContentArrangement, Row, Table};
-use config::{TableConfig, CONFIG_DIR};
-use helper::LimboHelper;
+use turso_shell::{
+    config::{TableConfig, CONFIG_DIR},
+    helper::LimboHelper,
+};
+
+type ShellHelper = LimboHelper<commands::CommandParser>;
 use rustyline::error::ReadlineError;
 use rustyline::history::DefaultHistory;
 use rustyline::Editor;
@@ -628,7 +615,7 @@ fn handle_meta_command(
     timing: &mut bool,
     w: &mut dyn Write,
 ) -> MetaOutcome {
-    let (tokens, unterminated_quote) = dot_command::tokenize_dot_command(line);
+    let (tokens, unterminated_quote) = turso_shell::dot_command::tokenize_dot_command(line);
     if let Some(quote) = unterminated_quote {
         let _ = writeln!(w, "unterminated {quote} quote");
         return MetaOutcome::Failed;
@@ -1056,7 +1043,7 @@ impl Repl {
     }
 
     fn run_interactive(&mut self) {
-        let mut rl = match Editor::<LimboHelper, DefaultHistory>::with_config(rustyline_config()) {
+        let mut rl = match Editor::<ShellHelper, DefaultHistory>::with_config(rustyline_config()) {
             Ok(rl) => rl,
             Err(e) => {
                 eprintln!("Failed to initialize readline: {e}");
@@ -1069,8 +1056,8 @@ impl Repl {
         }
 
         let config_file = CONFIG_DIR.join("limbo.toml");
-        let config = config::Config::from_config_file(config_file);
-        let h = LimboHelper::new(self.conn.inner().clone(), Some(config.highlight));
+        let config = turso_shell::config::Config::from_config_file(config_file);
+        let h = ShellHelper::new(self.conn.inner().clone(), Some(config.highlight));
         rl.set_helper(Some(h));
 
         println!("tursopg v{}", env!("CARGO_PKG_VERSION"));

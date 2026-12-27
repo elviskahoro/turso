@@ -65,21 +65,7 @@ impl Default for Io {
     }
 }
 
-#[derive(ValueEnum, Copy, Clone, Debug, PartialEq, Eq)]
-pub(crate) enum OutputMode {
-    List,
-    Pretty,
-    Line,
-}
-
-impl std::fmt::Display for OutputMode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.to_possible_value()
-            .expect("no values are skipped")
-            .get_name()
-            .fmt(f)
-    }
-}
+pub use turso_shell::OutputMode;
 
 pub struct Settings {
     pub(crate) output_filename: String,

@@ -1,7 +1,7 @@
 # RWX sandbox for Blaze builds + DBOS probe (Landlock not available on Vercel microVM).
 #   export RWX_ACCESS_TOKEN="${RWX_ACCESS_TOKEN_ELVISKAHORO}"
 #   rwx sandbox push
-#   rwx sandbox exec -- bash -lc 'cd "$RWX_WORKSPACE" && blaze build postgres/cli --bin tursopg -o target/release/tursopg'
+#   rwx sandbox exec -- bash -lc 'cd "$RWX_WORKSPACE" && ./scripts/blaze-tursopg.sh'
 on:
   cli:
     init:

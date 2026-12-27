@@ -1,7 +1,8 @@
 use clap::{Args, ValueEnum};
 use clap_complete::{ArgValueCompleter, CompletionCandidate, PathCompleter};
 
-use crate::{input::OutputMode, opcodes_dictionary::OPCODE_DESCRIPTIONS};
+use crate::opcodes_dictionary::OPCODE_DESCRIPTIONS;
+use turso_shell::OutputMode;
 
 #[derive(Debug, Clone, Args)]
 pub(crate) struct IndexesArgs {

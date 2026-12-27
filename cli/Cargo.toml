@@ -18,6 +18,7 @@ name = "tursodb"
 path = "main.rs"
 
 [dependencies]
+turso_shell = { workspace = true }
 turso_sqlite = { workspace = true }
 anyhow.workspace = true
 base64 = "0.22.1"
@@ -90,5 +91,4 @@ test_helper = ["turso_core/test_helper"]
 tempfile = { workspace = true }
 
 [build-dependencies]
-syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
 include_dir = "0.7"

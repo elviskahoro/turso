@@ -1,9 +1,6 @@
 #![allow(clippy::arc_with_non_send_sync)]
 mod app;
 mod commands;
-mod config;
-mod dot_command;
-mod helper;
 mod input;
 mod manual;
 mod mcp_server;
@@ -13,7 +10,7 @@ mod sync_server;
 #[cfg(feature = "mvcc_repl")]
 mod mvcc_repl;
 
-use config::CONFIG_DIR;
+use turso_shell::{config::CONFIG_DIR, HOME_DIR};
 use mcp_server::TursoMcpServer;
 use rustyline::{error::ReadlineError, Config, Editor};
 use std::{
@@ -34,9 +31,6 @@ fn rustyline_config() -> Config {
         .auto_add_history(false)
         .build()
 }
-
-static HOME_DIR: LazyLock<PathBuf> =
-    LazyLock::new(|| dirs::home_dir().expect("Could not determine home directory"));
 
 static HISTORY_FILE: LazyLock<PathBuf> = LazyLock::new(|| HOME_DIR.join(".limbo_history"));
 
@@ -118,7 +112,7 @@ fn main() -> anyhow::Result<()> {
         }
         let config_file = CONFIG_DIR.join("limbo.toml");
 
-        let config = config::Config::from_config_file(config_file);
+        let config = turso_shell::config::Config::from_config_file(config_file);
         tracing::info!("Configuration: {:?}", config);
         app = app.with_config(config);
 

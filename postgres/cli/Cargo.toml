@@ -12,6 +12,7 @@ name = "tursopg"
 path = "main.rs"
 
 [dependencies]
+turso_shell = { workspace = true }
 turso_core = { workspace = true, default-features = true, features = [
     "cli_only",
     "conn_raw_api",
@@ -60,10 +61,6 @@ mimalloc = ["dep:mimalloc"]
 
 [dev-dependencies]
 tempfile = { workspace = true }
-
-[build-dependencies]
-syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
-include_dir = "0.7"
 
 [lints]
 workspace = true

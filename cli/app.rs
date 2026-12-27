@@ -4,17 +4,23 @@ use crate::{
         import::ImportFile,
         Command, CommandParser,
     },
-    config::Config,
-    dot_command::{tokenize_dot_command, tokenize_dot_command_spans},
-    helper::LimboHelper,
     input::{
-        get_io, get_writer, open_flags, ApplyWriter, DbLocation, NoopProgress, OutputMode,
+        get_io, get_writer, open_flags, ApplyWriter, DbLocation, NoopProgress,
         ProgressSink, Settings, StderrProgress,
     },
     manual,
     opcodes_dictionary::OPCODE_DESCRIPTIONS,
     HISTORY_FILE,
 };
+use turso_shell::{
+    config::Config,
+    dot_command::{tokenize_dot_command, tokenize_dot_command_spans},
+    helper::LimboHelper,
+    OutputMode,
+};
+
+type ShellHelper = LimboHelper<CommandParser>;
+
 use anyhow::{anyhow, Context};
 use clap::Parser;
 use comfy_table::{Attribute, Cell, CellAlignment, ContentArrangement, Row, Table};
@@ -165,7 +171,7 @@ pub struct Limbo {
     pub(crate) db_opts: turso_core::DatabaseOpts,
     pub(crate) sync_encryption: Option<SyncEncryption>,
     read_state: CompletionScanner,
-    rl: Option<Editor<LimboHelper, DefaultHistory>>,
+    rl: Option<Editor<ShellHelper, DefaultHistory>>,
     config: Option<Config>,
     had_query_error: bool,
     parameter_bindings: Vec<ParameterBinding>,
@@ -375,8 +381,8 @@ impl Limbo {
         self
     }
 
-    pub(crate) fn with_readline(mut self, mut rl: Editor<LimboHelper, DefaultHistory>) -> Self {
-        let h = LimboHelper::new(
+    pub(crate) fn with_readline(mut self, mut rl: Editor<ShellHelper, DefaultHistory>) -> Self {
+        let h = ShellHelper::new(
             self.conn.clone(),
             self.config.as_ref().map(|c| c.highlight.clone()),
         );
