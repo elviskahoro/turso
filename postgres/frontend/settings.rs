@@ -9,6 +9,7 @@ use turso_core::{Connection, ConnectionHooks, SavepointMemo};
 
 use crate::functions::bool::parse_bool;
 use crate::functions::session::Attribute;
+use crate::notifications::NotifySession;
 use crate::row_locks::RowLockSession;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub(crate) struct PgSessionState {
     created_function: Mutex<Option<(String, crate::sql_functions::Definition)>>,
     record_types: Mutex<RecordTypes>,
     row_locks: Mutex<Option<std::sync::Arc<RowLockSession>>>,
+    notify: NotifySession,
 }
 
 /// The anonymous row types of a session: the record cache of `typcache.c`. The type modifier of
@@ -49,6 +51,10 @@ struct RecordTypes {
 }
 
 impl PgSessionState {
+    pub(crate) fn notify_session(&self) -> &NotifySession {
+        &self.notify
+    }
+
     /// Keeps what the CREATE FUNCTION statement with the text `sql`
     /// defines, for [`Self::take_created_function`].
     pub(crate) fn keep_created_function(

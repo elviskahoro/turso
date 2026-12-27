@@ -53,6 +53,10 @@ use pgwire::messages::response::{
 };
 use pgwire::messages::simplequery::Query;
 use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
+mod connection_loop;
+
+use connection_loop::process_socket_with_notifications;
+#[cfg(test)]
 use pgwire::tokio::process_socket;
 use pgwire::types::format::FormatOptions;
 
@@ -119,11 +123,20 @@ impl TursoPgServer {
                                     continue;
                                 }
                             };
+                            let (notify_tx, notify_rx) =
+                                tokio::sync::mpsc::unbounded_channel();
+                            if let Err(e) = session.set_notify_wire_sender(notify_tx) {
+                                error!("Error wiring notifications for {}: {}", addr, e);
+                                continue;
+                            }
                             let factory = Arc::new(TursoPgFactory {
                                 handler: Arc::new(TursoPgHandler::new(session.clone())),
                             });
                             tokio::spawn(async move {
-                                if let Err(e) = process_socket(socket, None, factory).await {
+                                if let Err(e) =
+                                    process_socket_with_notifications(socket, None, factory, notify_rx)
+                                        .await
+                                {
                                     error!("Error processing connection from {}: {}", addr, e);
                                 }
                                 if let Err(e) = run_blocking(|| session.close()) {

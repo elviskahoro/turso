@@ -68,6 +68,7 @@ pub(crate) const PORTS: &[Port] = &[
         PortFn::Backend(show_config_by_name_missing_ok),
     ),
     Port::new("set_config_by_name", PortFn::Backend(set_config_by_name)),
+    Port::new("pg_notify", PortFn::Backend(pg_notify)),
     Port::new("pg_table_is_visible", PortFn::Backend(pg_table_is_visible)),
     Port::new(
         "has_schema_privilege_name_name",
@@ -492,4 +493,23 @@ fn get_expr_worker(conn: &Connection, expr: &Value, relid: &Value, pretty: bool)
         ));
     };
     Ok(datum::text(&text))
+}
+
+/// `pg_notify(text, text)` — queue a notification for listening sessions.
+fn pg_notify(conn: &Connection, args: &[Register]) -> Result<Value> {
+    let channel = match args[0].get_value() {
+        Value::Null => {
+            return Err(ereport(
+                ERRCODE_NULL_VALUE_NOT_ALLOWED,
+                "channel name cannot be NULL",
+            ))
+        }
+        value => datum::get_text(value),
+    };
+    let payload = match args.get(1).map(|arg| arg.get_value()) {
+        Some(Value::Null) | None => "",
+        Some(value) => datum::get_text(value),
+    };
+    crate::notifications::notify(conn, channel, payload).map_err(|e| e.into_core_error())?;
+    Ok(Value::Null)
 }

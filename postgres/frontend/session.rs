@@ -303,7 +303,20 @@ impl PgConnection {
     }
 
     pub fn close(&self) -> crate::Result<()> {
+        if let Ok(state) = session_state(&self.inner.conn) {
+            state.notify_session().drop_session();
+        }
         self.inner.conn.close().map_err(Into::into)
+    }
+
+    pub fn set_notify_wire_sender(
+        &self,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::notifications::WireNotification>,
+    ) -> crate::Result<()> {
+        session_state(&self.inner.conn)?
+            .notify_session()
+            .set_wire_sender(tx);
+        Ok(())
     }
 
     pub fn pragma_update(&self, name: &str, value: impl std::fmt::Display) -> Result<()> {
@@ -1817,6 +1830,25 @@ impl DeferredOperation {
                         crate::sql_functions::alter_function(conn, stmt)?;
                         return Ok(None);
                     }
+                    FrontendStmt::Notify { channel, payload } => {
+                        crate::notifications::notify(conn, &channel, &payload)
+                            .map_err(|e| e.into_core_error())?;
+                        return Ok(None);
+                    }
+                    FrontendStmt::Listen { channel } => {
+                        session_state(conn)?
+                            .notify_session()
+                            .listen(&channel)
+                            .map_err(|e| e.into_core_error())?;
+                        return Ok(None);
+                    }
+                    FrontendStmt::Unlisten { channel } => {
+                        session_state(conn)?
+                            .notify_session()
+                            .unlisten(channel.as_deref())
+                            .map_err(|e| e.into_core_error())?;
+                        return Ok(None);
+                    }
                     FrontendStmt::CreateDatabase(name) => {
                         // As in PostgreSQL, the statement cannot run inside a transaction
                         // block, and naming the database this server already serves is a
@@ -2905,7 +2937,10 @@ fn try_prepare_special(
         | FrontendStmt::Deallocate(_)
         | FrontendStmt::TypeCatalog(_)
         | FrontendStmt::AlterFunction(_)
-        | FrontendStmt::CreateDatabase(_)) => crate::Statement::with_deferred(
+        | FrontendStmt::CreateDatabase(_)
+        | FrontendStmt::Notify { .. }
+        | FrontendStmt::Listen { .. }
+        | FrontendStmt::Unlisten { .. }) => crate::Statement::with_deferred(
             noop_statement(&pg_conn.conn)?,
             DeferredExecution::new(
                 pg_conn,
@@ -3036,6 +3071,9 @@ fn check_frontend_privileges(conn: &Connection, stmt: &FrontendStmt) -> Result<(
         | FrontendStmt::Show(_)
         | FrontendStmt::ResetAll
         | FrontendStmt::DiscardAll
+        | FrontendStmt::Notify { .. }
+        | FrontendStmt::Listen { .. }
+        | FrontendStmt::Unlisten { .. }
         | FrontendStmt::Prepare(_)
         | FrontendStmt::Deallocate(_)
         | FrontendStmt::CopyTo(_) => return Ok(()),

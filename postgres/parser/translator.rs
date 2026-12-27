@@ -8681,6 +8681,12 @@ pub enum FrontendStmt {
     /// and accepts the settings as no-ops; per-function settings are not
     /// stored, so `pg_proc.proconfig` does not change.
     AlterFunction(PgAlterFunctionStmt),
+    /// `NOTIFY channel [, payload]`.
+    Notify { channel: String, payload: String },
+    /// `LISTEN channel`.
+    Listen { channel: String },
+    /// `UNLISTEN channel` or `UNLISTEN *` when `channel` is `None`.
+    Unlisten { channel: Option<String> },
 }
 
 /// The statement of `parse_result` if the frontend runs it itself, `None` if
@@ -8752,7 +8758,54 @@ pub fn frontend_stmt(
     if let Some(stmt) = try_extract_alter_function(parse_result)? {
         return Ok(Some(FrontendStmt::AlterFunction(stmt)));
     }
+    if let Some(notify) = try_extract_notify(parse_result)? {
+        return Ok(Some(FrontendStmt::Notify {
+            channel: notify.0,
+            payload: notify.1,
+        }));
+    }
+    if let Some(channel) = try_extract_listen(parse_result) {
+        return Ok(Some(FrontendStmt::Listen { channel }));
+    }
+    if let Some(channel) = try_extract_unlisten(parse_result) {
+        return Ok(Some(FrontendStmt::Unlisten { channel }));
+    }
     Ok(None)
+}
+
+fn try_extract_notify(
+    parse_result: &ParseResult,
+) -> Result<Option<(String, String)>, ParseError> {
+    let first = parse_result.protobuf.nodes().first().cloned();
+    let Some((NodeRef::NotifyStmt(notify), ..)) = first else {
+        return Ok(None);
+    };
+    if notify.payload_param.is_some() {
+        return Err(ParseError::not_supported(
+            "parameter in a NOTIFY payload is not supported",
+        ));
+    }
+    Ok(Some((notify.conditionname.clone(), notify.payload.clone())))
+}
+
+fn try_extract_listen(parse_result: &ParseResult) -> Option<String> {
+    match parse_result.protobuf.nodes().first().cloned()? {
+        (NodeRef::ListenStmt(listen), ..) => Some(listen.conditionname.clone()),
+        _ => None,
+    }
+}
+
+fn try_extract_unlisten(parse_result: &ParseResult) -> Option<Option<String>> {
+    match parse_result.protobuf.nodes().first().cloned()? {
+        (NodeRef::UnlistenStmt(unlisten), ..) => {
+            if unlisten.conditionname.is_empty() {
+                Some(None)
+            } else {
+                Some(Some(unlisten.conditionname.clone()))
+            }
+        }
+        _ => None,
+    }
 }
 
 /// An ALTER FUNCTION ... SET/RESET statement: the function it names. Other
@@ -10017,6 +10070,9 @@ mod tests {
                 FrontendStmt::TypeCatalog(_) => "type catalog",
                 FrontendStmt::CreateDatabase(_) => "create database",
                 FrontendStmt::AlterFunction(_) => "alter function",
+                FrontendStmt::Notify { .. } => "notify",
+                FrontendStmt::Listen { .. } => "listen",
+                FrontendStmt::Unlisten { .. } => "unlisten",
             })
         };
         for (sql, want) in [

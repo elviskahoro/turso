@@ -6,6 +6,27 @@ use turso_core::{ConnectOpts, SessionRole};
 use turso_pg_client::{error_message, BackendEvent, ConnParams, PgConn};
 use turso_pg_server::TursoPgServer;
 
+/// DBOS sysdb uses `LISTEN` on one connection and `NOTIFY` from others.
+#[test]
+fn notify_reaches_a_listening_connection() {
+    let server = TestServer::start();
+    let mut listener = server.connect();
+    let mut writer = server.connect();
+    query(&mut listener, "LISTEN dbos_test_channel");
+    query(&mut writer, "NOTIFY dbos_test_channel, 'wake'");
+    match listener.read_event().unwrap() {
+        BackendEvent::Notification {
+            channel,
+            payload,
+            ..
+        } => {
+            assert_eq!(channel, "dbos_test_channel");
+            assert_eq!(payload, "wake");
+        }
+        other => panic!("expected NotificationResponse, got {other:?}"),
+    }
+}
+
 /// DBOS relies on autocommit simple-query writes surviving disconnect.
 #[test]
 fn autocommit_simple_query_writes_persist_after_reconnect() {

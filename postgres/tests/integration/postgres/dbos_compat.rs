@@ -51,3 +51,13 @@ fn row_lock_skip_locked_workers_claim_distinct_rows(db: TempDatabase) {
         "FOR UPDATE SKIP LOCKED should give each transaction a different row"
     );
 }
+
+/// DBOS migrations fire `pg_notify` from triggers; the function and statement must run.
+#[turso_macros::test]
+fn notify_and_pg_notify_execute_without_error(db: TempDatabase) {
+    let conn = db.connect_postgres();
+    conn.execute("NOTIFY dbos_notifications_channel, 'probe'")
+        .unwrap();
+    conn.execute("SELECT pg_notify('dbos_workflow_events_channel', 'id::key')")
+        .unwrap();
+}

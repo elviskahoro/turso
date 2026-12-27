@@ -7405,6 +7405,7 @@ dependencies = [
  "serde_json",
  "strum",
  "tempfile",
+ "tokio",
  "tracing",
  "turso_ast",
  "turso_core",

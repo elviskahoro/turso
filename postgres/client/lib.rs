@@ -67,8 +67,14 @@ pub enum BackendEvent {
     NoticeResponse(ErrorFields),
     /// Transaction status byte: `'I'` idle, `'T'` in transaction, `'E'` failed.
     ReadyForQuery(u8),
+    /// `NotificationResponse` from `LISTEN`/`NOTIFY`.
+    Notification {
+        pid: i32,
+        channel: String,
+        payload: String,
+    },
     /// A message this client does not interpret (ParameterStatus,
-    /// BackendKeyData, notifications, ...), by tag.
+    /// BackendKeyData, ...), by tag.
     Other(u8),
 }
 
@@ -257,6 +263,14 @@ impl PgConn {
                 let mut r = Reader::new(&body);
                 BackendEvent::ReadyForQuery(r.u8()?)
             }
+            b'A' => {
+                let (pid, channel, payload) = parse_notification(&body)?;
+                BackendEvent::Notification {
+                    pid,
+                    channel,
+                    payload,
+                }
+            }
             other => BackendEvent::Other(other),
         })
     }
@@ -318,6 +332,14 @@ pub fn parse_data_row(body: &[u8]) -> Result<Vec<Option<String>>> {
         }
     }
     Ok(row)
+}
+
+fn parse_notification(body: &[u8]) -> Result<(i32, String, String)> {
+    let mut r = Reader::new(body);
+    let pid = r.i32()?;
+    let channel = r.cstring()?;
+    let payload = r.cstring()?;
+    Ok((pid, channel, payload))
 }
 
 /// Parses an `ErrorResponse` or `NoticeResponse` message body.
