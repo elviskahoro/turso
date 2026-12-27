@@ -6,6 +6,25 @@ use turso_core::{ConnectOpts, SessionRole};
 use turso_pg_client::{error_message, BackendEvent, ConnParams, PgConn};
 use turso_pg_server::TursoPgServer;
 
+/// DBOS relies on autocommit simple-query writes surviving disconnect.
+#[test]
+fn autocommit_simple_query_writes_persist_after_reconnect() {
+    let server = TestServer::start();
+    let mut client = server.connect();
+    query(
+        &mut client,
+        "CREATE TABLE ac_wire_probe (id int PRIMARY KEY, v int)",
+    );
+    query(&mut client, "INSERT INTO ac_wire_probe VALUES (1, 42)");
+    drop(client);
+
+    let mut client = server.connect();
+    assert_eq!(
+        query(&mut client, "SELECT v FROM ac_wire_probe WHERE id = 1"),
+        vec!["42"]
+    );
+}
+
 #[test]
 fn transaction_of_one_client_is_not_visible_to_another() {
     let server = TestServer::start();
