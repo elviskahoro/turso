@@ -3359,8 +3359,12 @@ impl PostgreSQLTranslator {
                         "Use separate UNNEST() calls inside ROWS FROM(), and attach a column definition list to each one.",
                     ));
                 }
-                // FIXME(pg-range-function): the separate calls run side by side, as in ROWS FROM.
-                return Err(ParseError::not_supported("UNNEST() with several arguments"));
+                let args = func_call
+                    .args
+                    .iter()
+                    .map(|arg| self.translate_func_call_argument(arg).map(Box::new))
+                    .collect::<Result<Vec<_>, _>>()?;
+                return self.translate_unnest_side_by_side(&args, range_func);
             }
         }
         // ROWS FROM puts the column definition list in the item. A plain call puts it in the
@@ -7505,7 +7509,10 @@ fn check_transaction_options(
                         ))
                     }
                 };
-                if level != "repeatable read" {
+                // DBOS (and other clients) pin READ COMMITTED on dequeue claims. Turso uses
+                // snapshot isolation (PostgreSQL repeatable read); accept the level and run the
+                // transaction under that engine semantics.
+                if level != "repeatable read" && level != "read committed" {
                     return Err(ParseError::not_supported(format!(
                         "ISOLATION LEVEL {} (Turso transactions are snapshot isolation, \
                          i.e. REPEATABLE READ)",
@@ -9456,6 +9463,105 @@ fn function_call(name: &str, args: Vec<ast::Expr>) -> ast::Expr {
 
 fn exact_name(name: impl Into<String>) -> ast::Name {
     ast::Name::exact(name.into())
+}
+
+fn qualified_column(table: &str, column: &str) -> Box<ast::Expr> {
+    Box::new(ast::Expr::Qualified(
+        exact_name(table),
+        exact_name(column),
+    ))
+}
+
+impl PostgreSQLTranslator {
+    /// PostgreSQL `ROWS FROM (unnest(a), unnest(b), …)`: zip arrays by subscript.
+    fn translate_unnest_side_by_side(
+        &self,
+        args: &[Box<ast::Expr>],
+        range_func: &pg_query::protobuf::RangeFunction,
+    ) -> Result<ast::SelectTable, ParseError> {
+        let n = args.len();
+        if n < 2 {
+            return Err(ParseError::internal_error(
+                "multi-argument UNNEST needs at least two arrays",
+            ));
+        }
+        let user_aliases = match &range_func.alias {
+            Some(alias) => alias_column_names(alias)?
+                .into_iter()
+                .map(exact_name)
+                .collect::<Vec<_>>(),
+            None => Vec::new(),
+        };
+        let unnest_table = |arg: Box<ast::Expr>, index: usize| -> ast::SelectTable {
+            let alias = format!("u{index}");
+            ast::SelectTable::TableCall(
+                ast::QualifiedName::single(exact_name("unnest")),
+                vec![arg],
+                Some(ast::As::Elided(exact_name(&alias))),
+                Some(Box::new(ast::TableCallColumns {
+                    ordinality: true,
+                    aliases: vec![
+                        exact_name(format!("c{index}")),
+                        exact_name(format!("o{index}")),
+                    ],
+                    definitions: Vec::new(),
+                })),
+            )
+        };
+        let mut joins = Vec::with_capacity(n - 1);
+        for index in 1..n {
+            let on = unresolved(ast::Unresolved::Operator {
+                name: ast::OperatorName::unqualified("="),
+                left: Some(*qualified_column("u0", "o0")),
+                right: *qualified_column(&format!("u{index}"), &format!("o{index}")),
+            });
+            joins.push(ast::JoinedSelectTable {
+                operator: ast::JoinOperator::TypedJoin(Some(ast::JoinType::INNER)),
+                table: Box::new(unnest_table(args[index].clone(), index)),
+                constraint: Some(ast::JoinConstraint::On(Box::new(on))),
+            });
+        }
+        let columns = (0..n)
+            .map(|index| {
+                let expr = qualified_column(&format!("u{index}"), &format!("c{index}"));
+                let alias = user_aliases
+                    .get(index)
+                    .cloned()
+                    .map(ast::As::Elided);
+                ast::ResultColumn::Expr(expr, alias)
+            })
+            .collect();
+        let select = ast::Select {
+            with: None,
+            body: ast::SelectBody {
+                select: ast::OneSelect::Select {
+                    distinctness: None,
+                    columns,
+                    from: Some(ast::FromClause {
+                        select: Box::new(unnest_table(args[0].clone(), 0)),
+                        joins,
+                    }),
+                    where_clause: None,
+                    group_by: None,
+                    window_clause: Vec::new(),
+                },
+                compounds: Vec::new(),
+            },
+            order_by: Vec::new(),
+            limit: None,
+            row_lock: None,
+        };
+        let alias = range_func
+            .alias
+            .as_ref()
+            .map(|alias| ast::As::Elided(exact_name(alias.aliasname.clone())));
+        Ok(ast::SelectTable::Select {
+            select,
+            alias,
+            lateral: range_func.lateral,
+            set_operation_input: false,
+        })
+    }
 }
 
 /// Converts a CamelCase identifier to UPPER CASE SQL keywords.
@@ -13402,10 +13508,7 @@ mod tests {
         ] {
             assert_translates(sql);
         }
-        assert_not_supported(
-            "SELECT * FROM unnest(ARRAY[1], ARRAY[2])",
-            "several arguments",
-        );
+        assert_translates("SELECT * FROM unnest(ARRAY[1], ARRAY[2])");
     }
 
     #[test]
@@ -13557,10 +13660,6 @@ mod tests {
                 "ISOLATION LEVEL SERIALIZABLE",
             ),
             (
-                "BEGIN ISOLATION LEVEL READ COMMITTED",
-                "ISOLATION LEVEL READ COMMITTED",
-            ),
-            (
                 "START TRANSACTION ISOLATION LEVEL READ UNCOMMITTED",
                 "ISOLATION LEVEL READ UNCOMMITTED",
             ),
@@ -13568,6 +13667,7 @@ mod tests {
         ] {
             assert_not_supported(sql, needle);
         }
+        assert_translates("BEGIN ISOLATION LEVEL READ COMMITTED");
         assert_translates("BEGIN ISOLATION LEVEL REPEATABLE READ, READ WRITE, NOT DEFERRABLE");
         assert_translates("BEGIN");
     }
@@ -13578,10 +13678,6 @@ mod tests {
             (
                 "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
                 "SERIALIZABLE",
-            ),
-            (
-                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
-                "READ COMMITTED",
             ),
             ("SET TRANSACTION DEFERRABLE", "DEFERRABLE"),
         ] {
@@ -13594,6 +13690,7 @@ mod tests {
             );
         }
         for sql in [
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
             "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
             "SET TRANSACTION READ WRITE, NOT DEFERRABLE",
         ] {

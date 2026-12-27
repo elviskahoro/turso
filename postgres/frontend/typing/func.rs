@@ -1162,7 +1162,12 @@ impl ParseState<'_> {
                 return Err(unsupported(self)?);
             }
             // CREATE FUNCTION converts a default to its argument's type the same way.
-            let node = self.make_const(literal)?;
+            let node = if matches!(literal, ast::Literal::String(text) if text.eq_ignore_ascii_case("ARRAY[]"))
+            {
+                self.empty_array_of_type(declared)?
+            } else {
+                self.make_const(literal)?
+            };
             defaults.push(self.coerce_to_specific_type(node, declared, "DEFAULT")?);
         }
         Ok(defaults)
@@ -1300,8 +1305,53 @@ fn constant_list(text: &str) -> Option<Vec<ast::Literal>> {
         .collect()
 }
 
+/// Strips a trailing `::type` cast PostgreSQL stores on DEFAULT expressions.
+fn strip_default_type_cast(constant: &str) -> &str {
+    let constant = constant.trim();
+    if constant.starts_with('\'') {
+        let mut chars = constant.char_indices();
+        let mut in_quote = true;
+        while let Some((index, ch)) = chars.next() {
+            if !in_quote {
+                if constant[index..].starts_with("::") {
+                    return constant[..index].trim();
+                }
+            } else if ch == '\'' {
+                if constant[index + 1..].starts_with("''") {
+                    chars.next();
+                } else {
+                    in_quote = false;
+                }
+            }
+        }
+        return constant;
+    }
+    constant
+        .find("::")
+        .map_or(constant, |index| constant[..index].trim())
+}
+
+/// Normalizes DEFAULT text from `pg_get_expr` / the catalog to a bare literal.
+fn normalize_default_constant(constant: &str) -> &str {
+    let constant = constant.trim();
+    if constant.len() >= 6
+        && constant[..6].eq_ignore_ascii_case("CAST (")
+        && constant.ends_with(')')
+    {
+        let inner = constant[6..constant.len() - 1].trim();
+        if let Some(as_pos) = inner.to_ascii_uppercase().rfind(" AS ") {
+            return inner[..as_pos].trim();
+        }
+    }
+    strip_default_type_cast(constant)
+}
+
 /// Returns the literal of one constant of [constant_list], or None.
 fn constant_literal(constant: &str) -> Option<ast::Literal> {
+    let constant = normalize_default_constant(constant);
+    if constant.eq_ignore_ascii_case("ARRAY[]") {
+        return Some(ast::Literal::String("ARRAY[]".into()));
+    }
     if let Some(quoted) = constant.strip_prefix('\'') {
         // A quote inside a string is doubled: `'a''b'` is one string, `'a' 'b'` is not.
         let body = quoted.strip_suffix('\'')?;
@@ -1332,6 +1382,16 @@ mod tests {
     #[test]
     fn constant_list_reads_the_defaults_of_pg_catalog() {
         use ast::Literal::{False, Null, Numeric, String as Str, True};
+        assert_eq!(
+            constant_list("ARRAY[]::JSON[], '{}'::JSON, NULL::TEXT"),
+            Some(vec![Str("ARRAY[]".into()), Str("'{}'".into()), Null])
+        );
+        assert_eq!(
+            constant_list(
+                "CAST (ARRAY[] AS pg_catalog.json[]), CAST ('{}' AS pg_catalog.json), NULL"
+            ),
+            Some(vec![Str("ARRAY[]".into()), Str("'{}'".into()), Null])
+        );
         assert_eq!(
             constant_list("'{}', false"),
             Some(vec![Str("'{}'".into()), False])

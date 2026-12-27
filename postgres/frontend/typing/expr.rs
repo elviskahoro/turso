@@ -1081,6 +1081,12 @@ impl ParseState<'_> {
         }))
     }
 
+    /// Builds a typed empty array for DEFAULT `ARRAY[]` in [super::func::function_defaults].
+    pub(super) fn empty_array_of_type(&mut self, array_type: Oid) -> Result<Expr> {
+        let element_type = get_element_type(self, array_type)?;
+        self.transform_array_expr(vec![], array_type, element_type, -1)
+    }
+
     /// Port of `transformArrayExpr`. With `array_type`, the array is cast to that type, and
     /// each element is cast to `element_type`. A nested `ARRAY[]` gets the same types.
     fn transform_array_expr(

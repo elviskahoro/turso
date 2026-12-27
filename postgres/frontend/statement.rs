@@ -264,6 +264,7 @@ impl Statement {
         };
         if let Ok(state) = session_state(&t.conn) {
             state.release_row_locks();
+            state.release_advisory_xact_locks();
         }
     }
 

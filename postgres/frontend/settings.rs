@@ -10,6 +10,7 @@ use turso_core::{Connection, ConnectionHooks, SavepointMemo};
 use crate::functions::bool::parse_bool;
 use crate::functions::session::Attribute;
 use crate::notifications::NotifySession;
+use crate::advisory_locks::AdvisoryXactSession;
 use crate::row_locks::RowLockSession;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,7 @@ pub(crate) struct PgSessionState {
     created_trigger: Mutex<Option<(String, crate::trigger_catalog::RowTrigger)>>,
     record_types: Mutex<RecordTypes>,
     row_locks: Mutex<Option<std::sync::Arc<RowLockSession>>>,
+    advisory_xact: Mutex<Option<std::sync::Arc<AdvisoryXactSession>>>,
     notify: NotifySession,
 }
 
@@ -178,6 +180,25 @@ impl PgSessionState {
 
     pub(crate) fn release_row_locks(&self) {
         if let Some(session) = self.row_locks.lock().unwrap().as_ref() {
+            session.release_all();
+        }
+    }
+
+    pub(crate) fn advisory_xact_session(
+        &self,
+        conn: &turso_core::Connection,
+    ) -> std::sync::Arc<AdvisoryXactSession> {
+        let mut cached = self.advisory_xact.lock().unwrap();
+        if let Some(session) = cached.as_ref() {
+            return session.clone();
+        }
+        let session = std::sync::Arc::new(AdvisoryXactSession::new(conn.db_file_path()));
+        *cached = Some(session.clone());
+        session
+    }
+
+    pub(crate) fn release_advisory_xact_locks(&self) {
+        if let Some(session) = self.advisory_xact.lock().unwrap().as_ref() {
             session.release_all();
         }
     }
