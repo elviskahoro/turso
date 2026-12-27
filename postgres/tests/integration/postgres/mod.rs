@@ -22,6 +22,7 @@ mod mvcc_recovery;
 mod namespace;
 mod nested_expressions;
 mod parse_edge_cases;
+mod dbos_compat;
 mod plpgsql;
 mod role;
 mod row_security;
