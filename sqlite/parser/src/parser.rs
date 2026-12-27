@@ -3388,6 +3388,7 @@ impl<'a> Parser<'a> {
             body,
             order_by,
             limit,
+            row_lock: None,
         })
     }
 

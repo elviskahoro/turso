@@ -5952,6 +5952,7 @@ fn select_all_from(table: &str) -> ast::Stmt {
         },
         order_by: vec![],
         limit: None,
+        row_lock: None,
     })
 }
 

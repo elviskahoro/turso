@@ -3842,6 +3842,7 @@ fn bind_subquery(
                 },
                 order_by: vec![],
                 limit: None,
+                row_lock: None,
             };
             (Box::new(select), Some(lhs), not, false)
         }

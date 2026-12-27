@@ -11,7 +11,8 @@ use turso_core::{
 };
 
 use crate::error::in_failed_sql_transaction_error;
-use crate::session::DeferredExecution;
+use crate::row_locks::RowLockPlan;
+use crate::session::{session_state, DeferredExecution};
 use crate::Result;
 use turso_pg_parser::cmdtag::CommandTag;
 
@@ -210,6 +211,9 @@ pub struct Statement {
     /// [turso_core::Statement::statement_times_at_compile], until the first run starts. None for
     /// a statement that was prepared in a transaction block.
     first_run_times: Option<turso_core::dialect::StatementTimes>,
+    row_lock: Option<RowLockPlan>,
+    row_lock_max_rows: Option<usize>,
+    row_lock_rows_emitted: usize,
 }
 
 impl Statement {
@@ -230,7 +234,41 @@ impl Statement {
             marks_query_start: false,
             canceled: false,
             first_run_times,
+            row_lock: None,
+            row_lock_max_rows: None,
+            row_lock_rows_emitted: 0,
         }
+    }
+
+    pub(crate) fn with_row_lock(
+        mut self,
+        plan: RowLockPlan,
+        max_rows: Option<usize>,
+    ) -> Self {
+        self.row_lock = Some(plan);
+        self.row_lock_max_rows = max_rows;
+        self
+    }
+
+    fn release_row_locks(&self) {
+        let Some(t) = &self.tx_tracking else {
+            return;
+        };
+        if let Ok(state) = session_state(&t.conn) {
+            state.release_row_locks();
+        }
+    }
+
+    fn filter_locked_row(&self, row: &Row) -> Result<bool> {
+        let Some(plan) = &self.row_lock else {
+            return Ok(true);
+        };
+        let Some(t) = &self.tx_tracking else {
+            return Ok(true);
+        };
+        let state = session_state(&t.conn)?;
+        let session = state.row_lock_session(&t.conn);
+        session.claim_row(plan, row)
     }
 
     /// The error after `StepResult::Interrupt`: a cancel or a timeout.
@@ -417,7 +455,10 @@ impl Statement {
         };
         match t.role {
             TxRole::RollbackToSavepoint => t.tx.aborted.store(false, Ordering::Relaxed),
-            TxRole::Commit | TxRole::Rollback => t.tx.transaction_ended(),
+            TxRole::Commit | TxRole::Rollback => {
+                t.tx.transaction_ended();
+                self.release_row_locks();
+            }
             TxRole::Begin | TxRole::Other => {}
         }
     }
@@ -528,7 +569,12 @@ impl Statement {
             other => other,
         };
         match &result {
-            Ok(StepResult::Done) => self.note_execution_done(),
+            Ok(StepResult::Done) => {
+                self.note_execution_done();
+                if !was_in_tx {
+                    self.release_row_locks();
+                }
+            }
             // The core reports interruption and lock contention as results
             // rather than errors, but PostgreSQL treats query cancellation
             // and lock timeouts as ordinary errors that abort the block.
@@ -539,6 +585,9 @@ impl Statement {
                     return self.start_rollback(result, waker);
                 }
                 self.note_execution_error(was_in_tx);
+                if !was_in_tx {
+                    self.release_row_locks();
+                }
             }
             _ => {}
         }
@@ -596,6 +645,7 @@ impl Statement {
             Ok(IOResult::IO(_)) => unreachable!(),
         }
         t.tx.transaction_ended();
+        self.release_row_locks();
         if matches!(rollback.outcome, Ok(StepResult::Done)) && t.role == TxRole::Commit {
             self.commit_became_rollback = true;
         }
@@ -613,6 +663,7 @@ impl Statement {
         }
         self.commit_became_rollback = false;
         self.canceled = false;
+        self.row_lock_rows_emitted = 0;
         if let Some(arguments) = &mut self.arguments {
             arguments.query.reset()?;
             arguments.row = None;
@@ -779,7 +830,18 @@ impl Statement {
         loop {
             match self.step()? {
                 StepResult::Done => return Ok(()),
-                StepResult::Row => callback(self.row().expect("row should be present"))?,
+                StepResult::Row => {
+                    if !self.filter_locked_row(self.row().expect("row should be present"))? {
+                        continue;
+                    }
+                    callback(self.row().expect("row should be present"))?;
+                    if let Some(max) = self.row_lock_max_rows {
+                        self.row_lock_rows_emitted += 1;
+                        if self.row_lock_rows_emitted >= max {
+                            return Ok(());
+                        }
+                    }
+                }
                 StepResult::IO | StepResult::Yield | StepResult::Sleep { .. } => {
                     self._io().step()?
                 }
@@ -815,7 +877,18 @@ impl Statement {
         loop {
             match self.step()? {
                 StepResult::Done => return Ok(IOResult::Done(())),
-                StepResult::Row => callback(self.row().expect("row should be present"))?,
+                StepResult::Row => {
+                    if !self.filter_locked_row(self.row().expect("row should be present"))? {
+                        continue;
+                    }
+                    callback(self.row().expect("row should be present"))?;
+                    if let Some(max) = self.row_lock_max_rows {
+                        self.row_lock_rows_emitted += 1;
+                        if self.row_lock_rows_emitted >= max {
+                            return Ok(IOResult::Done(()));
+                        }
+                    }
+                }
                 StepResult::IO | StepResult::Yield | StepResult::Sleep { .. } => {
                     let completions = self.io_completions().unwrap_or_else(|| {
                         turso_core::types::IOCompletions(turso_core::io::Completion::new_yield())
@@ -836,7 +909,18 @@ impl Statement {
         loop {
             match self.step()? {
                 StepResult::Done => return Ok(None),
-                StepResult::Row => return Ok(Some(self.row().expect("row should be present"))),
+                StepResult::Row => {
+                    let emit = {
+                        let row = self.row().expect("row should be present");
+                        self.filter_locked_row(row)?
+                    };
+                    if emit {
+                        if self.row_lock_max_rows.is_some() {
+                            self.row_lock_rows_emitted += 1;
+                        }
+                        return Ok(Some(self.row().expect("row should be present")));
+                    }
+                }
                 StepResult::IO | StepResult::Yield | StepResult::Sleep { .. } => {
                     pre_io()?;
                     self._io().step()?;

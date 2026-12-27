@@ -258,6 +258,7 @@ impl<'a> TriggerBodyBuilder<'a> {
             },
             order_by: vec![],
             limit: None,
+            row_lock: None,
         };
         // The value is computed as a scalar subquery, so it can have
         // subqueries. As for a SELECT, the program builder records the

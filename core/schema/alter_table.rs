@@ -549,6 +549,7 @@ mod rename_column_view {
                 },
                 order_by: Vec::new(),
                 limit: None,
+                row_lock: None,
             };
             self.output_column_names(&dummy_select, &[], apply_rename)
         }

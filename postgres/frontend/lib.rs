@@ -31,6 +31,7 @@ mod open;
 mod plpgsql;
 mod policies;
 mod refusal;
+mod row_locks;
 mod roles;
 mod ruleutils;
 mod runtime;

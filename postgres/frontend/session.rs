@@ -419,6 +419,17 @@ fn is_nested_begin_error(e: &crate::Error) -> bool {
     matches!(e.core_error(), LimboError::TransactionAlreadyActive)
 }
 
+fn attach_row_lock(
+    mut stmt: crate::Statement,
+    row_lock: Option<crate::row_locks::RowLockPlan>,
+    skip_locked_max_rows: Option<usize>,
+) -> crate::Statement {
+    if let Some(plan) = row_lock {
+        stmt = stmt.with_row_lock(plan, skip_locked_max_rows);
+    }
+    stmt
+}
+
 fn prepare_statement(pg_conn: &Arc<PgConnectionInner>, sql: &str) -> Result<crate::Statement> {
     let sql = sql.trim();
     if sql.is_empty() {
@@ -466,31 +477,42 @@ fn prepare_statement_inner(
     };
     let conn = Arc::clone(&pg_conn.conn);
     let tx = Arc::clone(&pg_conn.tx);
-    let role = tx_role(translated.cmd.stmt());
-    let post_run = tx_state_post_run(pg_conn, translated.cmd.stmt(), role);
+    let row_lock_plan = crate::row_locks::row_lock_plan_from_stmt(translated.cmd.stmt());
+    let mut cmd = translated.cmd;
+    let skip_locked_max_rows = crate::row_locks::peel_skip_locked_limit(&mut cmd);
+    let role = tx_role(cmd.stmt());
+    let post_run = tx_state_post_run(pg_conn, cmd.stmt(), role);
 
     // ALTER TABLE ... ADD COLUMN IF NOT EXISTS of a column that is there, and
     // DROP COLUMN IF EXISTS of one that is not, succeed without doing anything.
     if translated.missing_ok {
-        if let Some(stmt) = alter_column_noop(&conn, &translated.cmd) {
-            return Ok(crate::Statement::new(stmt)
-                .with_result_kind(result_kind)
-                .with_tx_tracking(conn, tx, role)
-                .with_query_start_marking(marks_query_start)
-                .with_post_run(post_run));
+        if let Some(stmt) = alter_column_noop(&conn, &cmd) {
+            return Ok(attach_row_lock(
+                crate::Statement::new(stmt)
+                    .with_result_kind(result_kind)
+                    .with_tx_tracking(conn, tx, role)
+                    .with_query_start_marking(marks_query_start)
+                    .with_post_run(post_run),
+                row_lock_plan,
+                skip_locked_max_rows,
+            ));
         }
     }
 
     if translated.prereqs.is_empty() && translated.postreqs.is_empty() {
         let stmt = pg_conn
             .conn
-            .prepare_translated_cmd(translated.cmd, &sql)
+            .prepare_translated_cmd(cmd, &sql)
             .map_err(|error| read_only_transaction_error(error, command))?;
-        return Ok(crate::Statement::new(stmt)
-            .with_result_kind(result_kind)
-            .with_tx_tracking(conn, tx, role)
-            .with_query_start_marking(marks_query_start)
-            .with_post_run(post_run));
+        return Ok(attach_row_lock(
+            crate::Statement::new(stmt)
+                .with_result_kind(result_kind)
+                .with_tx_tracking(conn, tx, role)
+                .with_query_start_marking(marks_query_start)
+                .with_post_run(post_run),
+            row_lock_plan,
+            skip_locked_max_rows,
+        ));
     }
 
     // Prepare the prerequisites without running them, such as the CREATE SEQUENCE of
@@ -506,7 +528,6 @@ fn prepare_statement_inner(
                 .map_err(|error| read_only_transaction_error(error, command))?,
         );
     }
-    let cmd = translated.cmd;
     // A placeholder for the command until it runs. DeferredWork::finish_statement swaps it in.
     let inner = match validated {
         Some(prereq) => prereq,
@@ -515,23 +536,27 @@ fn prepare_statement_inner(
             .prepare_translated_cmd(cmd.clone(), &sql)
             .map_err(|error| read_only_transaction_error(error, command))?,
     };
-    Ok(crate::Statement::with_deferred(
-        inner,
-        DeferredExecution::new(
-            pg_conn,
-            DeferredOperation::Translated {
-                prereqs: translated.prereqs,
-                cmd: Box::new(cmd),
-                postreqs: translated.postreqs,
-                sql: sql.into_owned(),
-            },
-            command,
-        ),
-    )
-    .with_result_kind(result_kind)
-    .with_tx_tracking(conn, tx, role)
-    .with_query_start_marking(marks_query_start)
-    .with_post_run(post_run))
+    Ok(attach_row_lock(
+        crate::Statement::with_deferred(
+            inner,
+            DeferredExecution::new(
+                pg_conn,
+                DeferredOperation::Translated {
+                    prereqs: translated.prereqs,
+                    cmd: Box::new(cmd),
+                    postreqs: translated.postreqs,
+                    sql: sql.into_owned(),
+                },
+                command,
+            ),
+        )
+        .with_result_kind(result_kind)
+        .with_tx_tracking(conn, tx, role)
+        .with_query_start_marking(marks_query_start)
+        .with_post_run(post_run),
+        row_lock_plan,
+        skip_locked_max_rows,
+    ))
 }
 
 /// What [`translate_statement`] returns.

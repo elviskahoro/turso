@@ -1756,6 +1756,7 @@ fn parse_join_group_table(
         },
         order_by: Vec::new(),
         limit: None,
+        row_lock: None,
     };
     let subplan = bind_select(
         join_select,
@@ -2176,6 +2177,7 @@ fn parse_sequence_table(
         },
         order_by: vec![],
         limit: None,
+        row_lock: None,
     };
     let view = View {
         name: sequence.name.clone(),

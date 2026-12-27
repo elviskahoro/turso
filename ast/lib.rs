@@ -1210,6 +1210,36 @@ pub enum UnaryOperator {
     Positive,
 }
 
+/// How a `SELECT` waits when a row-level lock is already held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum RowLockWaitPolicy {
+    /// Block until the lock is free.
+    Wait,
+    /// Omit rows that are locked by another session.
+    SkipLocked,
+    /// Fail immediately when any selected row is locked.
+    NoWait,
+}
+
+/// `FOR UPDATE` / `FOR SHARE` strength (PostgreSQL `LockClauseStrength`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum RowLockStrength {
+    KeyShare,
+    Share,
+    NoKeyUpdate,
+    Update,
+}
+
+/// `FOR UPDATE` / `FOR SHARE` [, `NOWAIT` | `SKIP LOCKED`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RowLockClause {
+    pub strength: RowLockStrength,
+    pub wait_policy: RowLockWaitPolicy,
+}
+
 /// `SELECT` statement
 // https://sqlite.org/lang_select.html
 // https://sqlite.org/syntax/factored-select-stmt.html
@@ -1224,6 +1254,9 @@ pub struct Select {
     pub order_by: Vec<SortedColumn>, // ORDER BY term does not match any column in the result set
     /// `LIMIT`
     pub limit: Option<Limit>,
+    /// Top-level locking clause, when the select is not a set operation.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub row_lock: Option<RowLockClause>,
 }
 
 /// `SELECT` body

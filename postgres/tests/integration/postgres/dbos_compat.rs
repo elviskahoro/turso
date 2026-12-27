@@ -27,7 +27,7 @@ fn autocommit_writes_persist_after_reconnect(db: TempDatabase) {
 
 /// Issue #135 (PostgreSQL: two SKIP LOCKED workers get different rows).
 #[turso_macros::test]
-fn gap_row_lock_skip_locked_tursopg_returns_duplicate_claims(db: TempDatabase) {
+fn row_lock_skip_locked_workers_claim_distinct_rows(db: TempDatabase) {
     let writer = db.connect_postgres();
     writer
         .execute("CREATE TABLE queue (id int PRIMARY KEY, payload text)")
@@ -46,8 +46,8 @@ fn gap_row_lock_skip_locked_tursopg_returns_duplicate_claims(db: TempDatabase) {
     let claim = "SELECT id FROM queue ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1";
     let id_a = rows(&a, claim)[0][0].to_string();
     let id_b = rows(&b, claim)[0][0].to_string();
-    assert_eq!(
+    assert_ne!(
         id_a, id_b,
-        "tursopg currently drops FOR UPDATE SKIP LOCKED; PostgreSQL returns different rows"
+        "FOR UPDATE SKIP LOCKED should give each transaction a different row"
     );
 }

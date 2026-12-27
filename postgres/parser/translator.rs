@@ -411,6 +411,7 @@ impl PostgreSQLTranslator {
                 expr: Box::new(ast::Expr::Literal(ast::Literal::Numeric("0".into()))),
                 offset: None,
             }),
+            row_lock: None,
         }))
     }
 
@@ -2589,6 +2590,7 @@ impl PostgreSQLTranslator {
                     },
                     order_by: vec![],
                     limit: None,
+                    row_lock: None,
                 };
                 (ast::InsertBody::Select(select, upsert), filtered_columns)
             }
@@ -2621,6 +2623,7 @@ impl PostgreSQLTranslator {
                 },
                 order_by: vec![],
                 limit: None,
+                row_lock: None,
             };
             (ast::InsertBody::Select(select, upsert), columns)
         } else {
@@ -2861,12 +2864,9 @@ impl PostgreSQLTranslator {
             ));
         }
 
-        // FIXME(pg-row-locks): a locking clause (FOR UPDATE / FOR SHARE
-        // [, NOWAIT | SKIP LOCKED] [OF table]) is accepted and dropped,
-        // wherever it appears: no row locks are taken, so concurrent
-        // transactions can select the same rows.
+        let row_lock = translate_row_lock_clause(&select.locking_clause)?;
         if is_set_operation(select) {
-            return self.translate_set_operation(select);
+            return self.translate_set_operation(select, row_lock);
         }
 
         // VALUES clause: standalone VALUES (1,'a'), (2,'b') ...
@@ -2885,6 +2885,7 @@ impl PostgreSQLTranslator {
                 body,
                 order_by,
                 limit,
+                row_lock,
             });
         }
 
@@ -2942,6 +2943,7 @@ impl PostgreSQLTranslator {
             body: select_body,
             order_by,
             limit,
+            row_lock,
         })
     }
 
@@ -2951,6 +2953,7 @@ impl PostgreSQLTranslator {
     fn translate_set_operation(
         &self,
         select: &pg_query::protobuf::SelectStmt,
+        row_lock: Option<ast::RowLockClause>,
     ) -> Result<ast::Select, ParseError> {
         let mut right_operands = Vec::new();
         let mut leftmost = select;
@@ -3019,6 +3022,7 @@ impl PostgreSQLTranslator {
             },
             order_by,
             limit,
+            row_lock,
         })
     }
 
@@ -3108,8 +3112,6 @@ impl PostgreSQLTranslator {
                 "SELECT ... INTO is not allowed here",
             ));
         }
-        // FIXME(pg-row-locks): locking clauses are accepted and dropped
-        // here too (compound leaves reach this fn); see translate_select.
         if is_values(select) {
             return Ok(ast::OneSelect::Values(
                 self.translate_values(&select.values_lists, false)?.0,
@@ -5495,6 +5497,7 @@ fn rename_result_columns(
             },
             order_by: vec![],
             limit: None,
+            row_lock: None,
         },
     );
     *select = ast::Select {
@@ -5534,6 +5537,7 @@ fn rename_result_columns(
         },
         order_by: vec![],
         limit: None,
+        row_lock: None,
     };
     Ok(())
 }
@@ -9695,6 +9699,55 @@ fn reject_positions_in_empty_select_list(
     Ok(())
 }
 
+fn translate_row_lock_clause(
+    locking_clause: &[pg_query::protobuf::Node],
+) -> Result<Option<ast::RowLockClause>, ParseError> {
+    if locking_clause.is_empty() {
+        return Ok(None);
+    }
+    if locking_clause.len() > 1 {
+        return Err(ParseError::not_supported(
+            "multiple locking clauses in one SELECT",
+        ));
+    }
+    use pg_query::protobuf::node::Node;
+    let Some(Node::LockingClause(clause)) = &locking_clause[0].node else {
+        return Err(ParseError::internal_error(
+            "locking clause is not a LockingClause",
+        ));
+    };
+    let strength = match pg_query::protobuf::LockClauseStrength::try_from(clause.strength) {
+        Ok(pg_query::protobuf::LockClauseStrength::LcsForupdate) => ast::RowLockStrength::Update,
+        Ok(pg_query::protobuf::LockClauseStrength::LcsForshare) => ast::RowLockStrength::Share,
+        Ok(pg_query::protobuf::LockClauseStrength::LcsFornokeyupdate) => {
+            ast::RowLockStrength::NoKeyUpdate
+        }
+        Ok(pg_query::protobuf::LockClauseStrength::LcsForkeyshare) => {
+            ast::RowLockStrength::KeyShare
+        }
+        _ => {
+            return Err(ParseError::not_supported(
+                "locking clause strength is not supported",
+            ));
+        }
+    };
+    let wait_policy = match pg_query::protobuf::LockWaitPolicy::try_from(clause.wait_policy) {
+        Ok(pg_query::protobuf::LockWaitPolicy::LockWaitSkip) => ast::RowLockWaitPolicy::SkipLocked,
+        Ok(pg_query::protobuf::LockWaitPolicy::LockWaitError) => ast::RowLockWaitPolicy::NoWait,
+        Ok(pg_query::protobuf::LockWaitPolicy::LockWaitBlock)
+        | Ok(pg_query::protobuf::LockWaitPolicy::Undefined) => ast::RowLockWaitPolicy::Wait,
+        _ => {
+            return Err(ParseError::not_supported(
+                "locking wait policy is not supported",
+            ));
+        }
+    };
+    Ok(Some(ast::RowLockClause {
+        strength,
+        wait_policy,
+    }))
+}
+
 fn is_set_operation(stmt: &pg_query::protobuf::SelectStmt) -> bool {
     use pg_query::protobuf::SetOperation;
     !matches!(stmt.op(), SetOperation::SetopNone | SetOperation::Undefined)
@@ -13123,8 +13176,7 @@ mod tests {
     }
 
     #[test]
-    fn top_level_locking_clause_is_accepted_and_dropped() {
-        // FIXME(pg-row-locks): accepted but no row locks are taken.
+    fn top_level_locking_clause_is_preserved_in_the_ast() {
         for sql in [
             "SELECT * FROM t FOR UPDATE",
             "SELECT * FROM t FOR SHARE NOWAIT",

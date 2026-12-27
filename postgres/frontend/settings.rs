@@ -9,6 +9,7 @@ use turso_core::{Connection, ConnectionHooks, SavepointMemo};
 
 use crate::functions::bool::parse_bool;
 use crate::functions::session::Attribute;
+use crate::row_locks::RowLockSession;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingScope {
@@ -36,6 +37,7 @@ pub(crate) struct PgSessionState {
     /// does not parse the text a second time.
     created_function: Mutex<Option<(String, crate::sql_functions::Definition)>>,
     record_types: Mutex<RecordTypes>,
+    row_locks: Mutex<Option<std::sync::Arc<RowLockSession>>>,
 }
 
 /// The anonymous row types of a session: the record cache of `typcache.c`. The type modifier of
@@ -136,6 +138,22 @@ impl PgSessionState {
 
     pub(crate) fn deallocate_all(&self) {
         self.prepared.lock().unwrap().clear();
+    }
+
+    pub(crate) fn row_lock_session(&self, conn: &Connection) -> std::sync::Arc<RowLockSession> {
+        let mut cached = self.row_locks.lock().unwrap();
+        if let Some(session) = cached.as_ref() {
+            return session.clone();
+        }
+        let session = std::sync::Arc::new(RowLockSession::new(conn.db_file_path()));
+        *cached = Some(session.clone());
+        session
+    }
+
+    pub(crate) fn release_row_locks(&self) {
+        if let Some(session) = self.row_locks.lock().unwrap().as_ref() {
+            session.release_all();
+        }
     }
 
     pub(crate) fn mutate(&self, conn: &Connection, mutate: impl FnOnce(&mut ConnectionSettings)) {
