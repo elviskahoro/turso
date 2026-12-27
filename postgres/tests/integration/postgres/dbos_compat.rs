@@ -77,6 +77,33 @@ $$",
         .unwrap();
 }
 
+/// Migration 44 drops NOTIFY triggers on `workflow_events`; the trigger must leave the catalog.
+#[turso_macros::test]
+fn drop_trigger_stops_after_insert_fire(db: TempDatabase) {
+    let conn = db.connect_postgres();
+    conn.execute("CREATE TABLE dbos_evt_t (k int primary key)")
+        .unwrap();
+    conn.execute(
+        "CREATE FUNCTION dbos_evt_fn() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'trigger still fired';
+END;
+$$",
+    )
+    .unwrap();
+    conn.execute(
+        "CREATE TRIGGER dbos_evt_tr AFTER INSERT ON dbos_evt_t \
+         FOR EACH ROW EXECUTE FUNCTION dbos_evt_fn()",
+    )
+    .unwrap();
+    conn.execute("DROP TRIGGER dbos_evt_tr ON dbos_evt_t")
+        .unwrap();
+    conn.execute("DROP FUNCTION dbos_evt_fn()")
+        .unwrap();
+    conn.execute("INSERT INTO dbos_evt_t VALUES (1)")
+        .unwrap();
+}
+
 /// SQL `enqueue_workflow(..., workflow_id := ...)` relies on fifteen trailing DEFAULTs.
 #[turso_macros::test]
 fn sql_enqueue_workflow_named_argument_fills_defaults(db: TempDatabase) {

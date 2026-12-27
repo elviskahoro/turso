@@ -2251,23 +2251,9 @@ impl PostgreSQLTranslator {
         // followed by the table's (qualified) name. Core drops a trigger by
         // its name alone, which is unique on its table.
         if remove_type == ObjectType::ObjectTrigger {
-            let Some(Node::List(list)) = &obj_node.node else {
-                return Err(ParseError::sqlstate(
-                    ERRCODE_FEATURE_NOT_SUPPORTED,
-                    "DROP TRIGGER: unexpected object format",
-                ));
-            };
-            let names = extract_key_columns(&list.items)?;
-            let [trigger, ..] = names.as_slice() else {
-                return Err(ParseError::internal_error("DROP TRIGGER: empty name list"));
-            };
-            if names.len() > 3 {
-                return Err(ParseError::not_supported("a cross-database reference"));
-            }
-            return Ok(ast::Stmt::DropTrigger {
-                if_exists: drop.missing_ok,
-                trigger_name: ast::QualifiedName::single(exact_name(trigger.clone())),
-            });
+            return Err(ParseError::internal_error(
+                "the frontend runs DROP TRIGGER itself",
+            ));
         }
 
         let qualified_name = match &obj_node.node {
@@ -8697,6 +8683,7 @@ pub enum FrontendStmt {
     /// `UNLISTEN channel` or `UNLISTEN *` when `channel` is `None`.
     Unlisten { channel: Option<String> },
     CreateTrigger(Box<PgCreateTriggerStmt>),
+    DropTrigger(PgDropTriggerStmt),
 }
 
 /// The statement of `parse_result` if the frontend runs it itself, `None` if
@@ -8743,6 +8730,9 @@ pub fn frontend_stmt(
     }
     if let Some(stmt) = try_extract_drop_function(parse_result)? {
         return Ok(Some(FrontendStmt::DropFunction(stmt)));
+    }
+    if let Some(stmt) = try_extract_drop_trigger(sql, parse_result)? {
+        return Ok(Some(FrontendStmt::DropTrigger(stmt)));
     }
     if let Some(stmt) = try_extract_drop_relations(parse_result) {
         return Ok(Some(FrontendStmt::DropRelations(stmt)));
@@ -9230,6 +9220,61 @@ fn function_source(option: &pg_query::protobuf::DefElem) -> Result<String, Parse
         }] => Ok(source.sval.clone()),
         _ => Err(ParseError::not_supported("a function in an object file")),
     }
+}
+
+/// A DROP TRIGGER statement.
+#[derive(Debug, Clone)]
+pub struct PgDropTriggerStmt {
+    pub name: String,
+    pub table_schema: Option<String>,
+    pub table_name: String,
+    pub if_exists: bool,
+    pub sql: String,
+}
+
+fn try_extract_drop_trigger(
+    sql: &str,
+    parse_result: &ParseResult,
+) -> Result<Option<PgDropTriggerStmt>, ParseError> {
+    use pg_query::protobuf::node::Node;
+    use pg_query::protobuf::ObjectType;
+
+    let nodes = parse_result.protobuf.nodes();
+    let Some((NodeRef::DropStmt(drop), ..)) = nodes.first() else {
+        return Ok(None);
+    };
+    if ObjectType::try_from(drop.remove_type) != Ok(ObjectType::ObjectTrigger) {
+        return Ok(None);
+    }
+    if drop.objects.len() != 1 {
+        return Err(ParseError::not_supported("DROP TRIGGER of several objects")
+            .with_hint("Run one DROP statement per object."));
+    }
+  let obj_node = drop
+        .objects
+        .first()
+        .ok_or_else(|| ParseError::internal_error("DROP TRIGGER: missing object name"))?;
+    let Some(Node::List(list)) = &obj_node.node else {
+        return Err(ParseError::sqlstate(
+            ERRCODE_FEATURE_NOT_SUPPORTED,
+            "DROP TRIGGER: unexpected object format",
+        ));
+    };
+    let names = extract_key_columns(&list.items)?;
+    // pg_query lists the ON table first and the trigger name last.
+    let (name, table_schema, table_name) = match names.as_slice() {
+        [table, trigger] => (trigger.clone(), None, table.clone()),
+        [schema, table, trigger] => (trigger.clone(), Some(schema.clone()), table.clone()),
+        [] => return Err(ParseError::internal_error("DROP TRIGGER: empty name list")),
+        _ => return Err(ParseError::not_supported("a cross-database reference")),
+    };
+    Ok(Some(PgDropTriggerStmt {
+        name,
+        table_schema,
+        table_name,
+        if_exists: drop.missing_ok,
+        sql: sql.to_string(),
+    }))
 }
 
 /// A DROP FUNCTION statement.
@@ -10239,6 +10284,7 @@ mod tests {
                 FrontendStmt::CreateFunction(_) => "create function",
                 FrontendStmt::CreateTrigger(_) => "create trigger",
                 FrontendStmt::DropFunction(_) => "drop function",
+                FrontendStmt::DropTrigger(_) => "drop trigger",
                 FrontendStmt::Truncate(_) => "truncate",
                 FrontendStmt::RefreshMatview(_) => "refresh matview",
                 FrontendStmt::CommentOn(_) => "comment on",
@@ -13117,9 +13163,18 @@ mod tests {
     }
 
     #[test]
-    fn drop_trigger_on_table_translates() {
-        assert_translates("DROP TRIGGER tr ON t");
-        assert_translates("DROP TRIGGER IF EXISTS tr ON sch.t");
+    fn drop_trigger_on_table_is_frontend_statement() {
+        let assert_frontend = |sql: &str| {
+            let parsed = crate::parse(sql).unwrap();
+            match frontend_stmt(sql, &parsed).unwrap() {
+                Some(FrontendStmt::DropTrigger(stmt)) => {
+                    assert_eq!(stmt.name, "tr");
+                }
+                _ => panic!("{sql}: expected DropTrigger"),
+            }
+        };
+        assert_frontend("DROP TRIGGER tr ON t");
+        assert_frontend("DROP TRIGGER IF EXISTS tr ON sch.t");
     }
 
     #[test]

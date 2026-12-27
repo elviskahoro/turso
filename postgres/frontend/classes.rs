@@ -1093,6 +1093,9 @@ impl Catalog for PostgresCatalog {
                 if crate::triggers::try_emit_create(program, ctx, statement.sql)? {
                     return Ok(());
                 }
+                if crate::triggers::try_emit_drop(program, ctx, statement.sql)? {
+                    return Ok(());
+                }
                 return crate::user_types::emit_type_statement(program, ctx, statement.sql);
             }
             // PostgreSQL checks column types before it writes the catalog rows.
@@ -1520,8 +1523,10 @@ impl Catalog for PostgresCatalog {
                     }
                 }
             }
+            CatalogCmd::DropTrigger(drop) => {
+                return crate::trigger_catalog::emit_drop_trigger_by_name(program, ctx, drop.name);
+            }
             CatalogCmd::CreateTrigger(_)
-            | CatalogCmd::DropTrigger(_)
             | CatalogCmd::CreateVirtualTable(_)
             | CatalogCmd::CreateSchema(_)
             | CatalogCmd::DropSchema(_) => {}

@@ -9,7 +9,9 @@ use turso_core::security::roles::RoleId;
 use turso_core::{
     CatalogApply, CmdContext, Insn, LimboError, Numeric, ProgramBuilder, Value, MAIN_DB_ID,
 };
-use turso_pg_catalog::errcodes::{ERRCODE_DUPLICATE_OBJECT, ERRCODE_UNDEFINED_TABLE};
+use turso_pg_catalog::errcodes::{
+    ERRCODE_DUPLICATE_OBJECT, ERRCODE_UNDEFINED_OBJECT, ERRCODE_UNDEFINED_TABLE,
+};
 use crate::catalog_writer::{CatalogWriter, RowRegs};
 use crate::error::sqlstate_error;
 use turso_pg_catalog::errcodes::ERRCODE_READ_ONLY_SQL_TRANSACTION;
@@ -86,6 +88,23 @@ impl TriggerCatalog {
         self.by_table_name
             .get(&(table_oid, name.to_string()))
             .and_then(|oid| self.by_oid.get(oid))
+    }
+
+    pub(crate) fn find_by_name(&self, name: &str) -> Option<&RowTrigger> {
+        self.by_oid.values().find(|trigger| trigger.name == name)
+    }
+
+    pub(crate) fn remove(&mut self, oid: i64) -> Option<RowTrigger> {
+        let trigger = self.by_oid.remove(&oid)?;
+        self.by_table_name
+            .remove(&(trigger.table_oid, trigger.name.clone()));
+        if let Some(oids) = self.by_table.get_mut(&trigger.table_oid) {
+            oids.retain(|&id| id != oid);
+            if oids.is_empty() {
+                self.by_table.remove(&trigger.table_oid);
+            }
+        }
+        Some(trigger)
     }
 }
 
@@ -221,4 +240,61 @@ pub(crate) fn undefined_table(name: &str) -> turso_core::LimboError {
         None,
     )
     .into()
+}
+
+pub(crate) fn emit_drop_trigger_by_name(
+    program: &mut ProgramBuilder,
+    ctx: &CmdContext<'_>,
+    name: &str,
+) -> turso_core::Result<()> {
+    let oid = schema_state(ctx.schema)
+        .and_then(|state| {
+            state
+                .triggers
+                .find_by_name(name)
+                .map(|trigger| trigger.oid)
+        })
+        .ok_or_else(|| undefined_trigger(name))?;
+    emit_drop_trigger(program, ctx, oid)
+}
+
+pub(crate) fn emit_drop_trigger(
+    program: &mut ProgramBuilder,
+    ctx: &CmdContext<'_>,
+    oid: i64,
+) -> turso_core::Result<()> {
+    let writer = open_triggers_writer(program, ctx.schema)?;
+    let oid_reg = program.alloc_register();
+    program.emit_int(oid, oid_reg);
+    let row = writer.seek_row(
+        program,
+        oid_reg,
+        format!("{TRIGGERS_TABLE_NAME} has no trigger with oid {oid}"),
+    );
+    writer.delete(program, &row);
+    emit_catalog_apply(program, TriggerDropped { oid }, vec![]);
+    Ok(())
+}
+
+pub(crate) fn undefined_trigger(name: &str) -> turso_core::LimboError {
+    sqlstate_error(
+        ERRCODE_UNDEFINED_OBJECT,
+        format!("trigger \"{name}\" does not exist"),
+        None,
+    )
+    .into()
+}
+
+#[derive(Debug)]
+struct TriggerDropped {
+    oid: i64,
+}
+
+impl CatalogApply for TriggerDropped {
+    fn apply(&self, schema: &mut Schema, _values: &[Value]) -> turso_core::Result<()> {
+        change_schema_state(schema, |state| {
+            Arc::make_mut(&mut state.triggers).remove(self.oid);
+            Ok(())
+        })
+    }
 }

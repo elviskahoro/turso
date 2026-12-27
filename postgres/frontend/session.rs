@@ -1786,6 +1786,15 @@ impl DeferredOperation {
                             .into_iter()
                             .collect()
                     }
+                    FrontendStmt::DropTrigger(stmt) => {
+                        if conn.is_tx_read_only() {
+                            return Err(LimboError::ReadOnly);
+                        }
+                        crate::triggers::drop_statement(conn, &stmt)?
+                            .map(ast_statement)
+                            .into_iter()
+                            .collect()
+                    }
                     FrontendStmt::TypeCatalog(stmt) => {
                         if conn.is_tx_read_only() {
                             return Err(LimboError::ReadOnly);
@@ -2955,6 +2964,7 @@ fn try_prepare_special(
         | FrontendStmt::CreateFunction(_)
         | FrontendStmt::CreateTrigger(_)
         | FrontendStmt::DropFunction(_)
+        | FrontendStmt::DropTrigger(_)
         | FrontendStmt::Truncate(_)
         | FrontendStmt::CopyFrom(_)
         | FrontendStmt::RefreshMatview(_)
@@ -3128,7 +3138,7 @@ fn check_frontend_privileges(conn: &Connection, stmt: &FrontendStmt) -> Result<(
             return check_create_function_in(conn, stmt.schema.as_deref())
         }
         // Who may drop a function is decided when the function is found.
-        FrontendStmt::DropFunction(_) => return Ok(()),
+        FrontendStmt::DropFunction(_) | FrontendStmt::DropTrigger(_) => return Ok(()),
         FrontendStmt::TypeCatalog(stmt) => {
             return check_type_statement_privileges(conn, &stmt.stmt)
         }

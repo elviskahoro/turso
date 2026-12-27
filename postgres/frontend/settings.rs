@@ -39,6 +39,7 @@ pub(crate) struct PgSessionState {
     /// does not parse the text a second time.
     created_function: Mutex<Option<(String, crate::sql_functions::Definition)>>,
     created_trigger: Mutex<Option<(String, crate::trigger_catalog::RowTrigger)>>,
+    dropped_trigger_oid: Mutex<Option<(String, i64)>>,
     record_types: Mutex<RecordTypes>,
     row_locks: Mutex<Option<std::sync::Arc<RowLockSession>>>,
     advisory_xact: Mutex<Option<std::sync::Arc<AdvisoryXactSession>>>,
@@ -96,6 +97,18 @@ impl PgSessionState {
         let mut created = self.created_trigger.lock().unwrap();
         match created.take() {
             Some((kept, trigger)) if kept == sql => Some(trigger),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn keep_dropped_trigger_oid(&self, sql: &str, oid: i64) {
+        *self.dropped_trigger_oid.lock().unwrap() = Some((sql.to_string(), oid));
+    }
+
+    pub(crate) fn take_dropped_trigger_oid(&self, sql: &str) -> Option<i64> {
+        let mut dropped = self.dropped_trigger_oid.lock().unwrap();
+        match dropped.take() {
+            Some((kept, oid)) if kept == sql => Some(oid),
             _ => None,
         }
     }

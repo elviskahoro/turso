@@ -4,14 +4,17 @@ use std::sync::Arc;
 
 use turso_ast as ast;
 use turso_core::{Connection, LimboError, Row, Value};
-use turso_pg_parser::translator::PgCreateTriggerStmt;
+use turso_pg_parser::translator::{PgCreateTriggerStmt, PgDropTriggerStmt};
 
 use crate::catalog;
 use crate::error::{not_supported, sqlstate_error};
 use crate::schema_state::schema_state;
 use crate::session::session_state;
 use crate::sql_functions::{self, search_namespaces};
-use crate::trigger_catalog::{emit_create_trigger, encode_tgtype, undefined_table, RowTrigger};
+use crate::trigger_catalog::{
+    emit_create_trigger, emit_drop_trigger, encode_tgtype, undefined_table, undefined_trigger,
+    RowTrigger,
+};
 use turso_pg_catalog::errcodes::ERRCODE_UNDEFINED_FUNCTION;
 
 #[derive(Clone, Debug)]
@@ -21,6 +24,38 @@ pub(crate) struct InsertTriggerPlan {
     pub column_names: Arc<[String]>,
     /// Hidden `RETURNING` rows are for trigger firing only.
     pub suppress_client_rows: bool,
+}
+
+pub(crate) fn drop_statement(
+    conn: &Arc<Connection>,
+    stmt: &PgDropTriggerStmt,
+) -> turso_core::Result<Option<turso_core::ast::Stmt>> {
+    let schema = conn.current_schema();
+    let state = schema_state(&schema).ok_or_else(|| {
+        LimboError::InternalError("schema state is not loaded".to_string())
+    })?;
+    let namespace = sql_functions::creation_namespace(
+        conn,
+        stmt.table_schema.as_deref(),
+        "a trigger",
+    )?
+    .1;
+    let table_oid = catalog::stored_relation_oid(&schema, namespace, &stmt.table_name)
+        .ok_or_else(|| undefined_table(&stmt.table_name))?;
+    let trigger = state
+        .triggers
+        .get_on_table(table_oid, &stmt.name)
+        .or_else(|| state.triggers.find_by_name(&stmt.name));
+    match trigger {
+        Some(trigger) => {
+            session_state(conn)?.keep_dropped_trigger_oid(&stmt.sql, trigger.oid);
+            Ok(Some(turso_core::ast::Stmt::DialectCatalog {
+                sql: stmt.sql.clone(),
+            }))
+        }
+        None if stmt.if_exists => Ok(None),
+        None => Err(undefined_trigger(&stmt.name).into()),
+    }
 }
 
 pub(crate) fn create_statement(
@@ -122,6 +157,18 @@ pub(crate) fn try_emit_create(
         return Ok(false);
     };
     emit_create_trigger(program, ctx, &trigger, sql)?;
+    Ok(true)
+}
+
+pub(crate) fn try_emit_drop(
+    program: &mut turso_core::ProgramBuilder,
+    ctx: &turso_core::CmdContext<'_>,
+    sql: &str,
+) -> turso_core::Result<bool> {
+    let Some(oid) = session_state(ctx.connection)?.take_dropped_trigger_oid(sql) else {
+        return Ok(false);
+    };
+    emit_drop_trigger(program, ctx, oid)?;
     Ok(true)
 }
 
