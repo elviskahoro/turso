@@ -6,6 +6,56 @@ choose correctness. A crash is better than a corrupt database.
 If you are not working for a Turso committer, open an issue instead of a pull request.
 CONTRIBUTING.md explains this policy.
 
+## Fork, Conductor, Blaze, and DBOS (read this first on `elviskahoro/turso`)
+
+This checkout is the **`elviskahoro/turso`** fork (GitHub: `https://github.com/elviskahoro/turso`).
+Unless the user asks for upstream (`tursodatabase/turso`), treat **this fork** as the source of
+truth: push fixes to **`main`** and keep **`dbos-support`** at the same commit as `main` when you
+ship DBOS-related work.
+
+### Conductor workspaces (you are often here)
+
+Conductor cloud workspaces run on a **Vercel-style Linux microVM**. It is a full shell, but it is
+**not** a normal Linux desktop or CI VM:
+
+- **`cargo build` / `cargo test` work.** Use them for day-to-day development in Conductor.
+- **`blaze build` does not complete here.** Blaze requires Linux **Landlock** and/or **user
+  namespaces** to sandbox build scripts and proc-macros. It **never** runs those unsandboxed. On
+  this microVM you will see errors such as `HostConfinementUnavailable: GapLandlock`, *build script
+  output refused*, or `MacroCrateWaitsForBuildScript`. That is expected—not a misconfiguration of
+  the repo.
+- Do **not** spend turns trying to “fix” Blaze on Conductor by disabling security. Use **cargo**
+  in Conductor, or run Blaze on **RWX** or the user’s laptop (see below).
+
+### Blaze (optional faster Rust builds—not installed in the repo)
+
+Blaze is an external toolchain from **https://ix.dev/blaze** (`~/.blaze/bin/blaze` after install).
+It is **not** a subdirectory of this repository.
+
+| Goal | Where |
+|------|--------|
+| Human-oriented Blaze guide | `docs/postgres/BLAZE.md` |
+| Build `tursopg` with Blaze | `./scripts/blaze-tursopg.sh` (needs a Landlock-capable host) |
+| Remote Blaze when Conductor cannot | `.rwx/sandbox.yml` + `rwx sandbox push` / `rwx sandbox exec` |
+
+Shared interactive shell code for `tursodb` and `tursopg` lives in the **`turso_shell`** crate
+(`cli/shell/`). Do **not** reintroduce `#[path = "../../cli/..."]` in `postgres/cli`; Blaze cannot
+handle that pattern.
+
+### DBOS on tursopg
+
+Primary goal on this fork: **DBOS Transact (Rust) against live `tursopg`**, including queues,
+LISTEN/NOTIFY, workflows, and migrations (e.g. dropping `workflow_events` NOTIFY triggers).
+
+- Integration probes: `cargo test -p turso_pg_tests dbos_compat`
+- Build server: `cargo build -p tursopg --release`
+- E2E harness (often under `.context/tmp/`, gitignored): `dbos-tursopg-probe` with
+  `DBOS_SYSTEM_DATABASE_URL` pointing at a running `tursopg`; `PROBE_LISTEN=true` exercises the
+  listen/notify path.
+
+When DBOS behavior changes, extend `postgres/tests/integration/postgres/dbos_compat.rs` or the
+probe scenarios—not one-off scripts without tests.
+
 ## Commands
 
 ```bash

@@ -1,5 +1,9 @@
 # Building with [Blaze](https://ix.dev/blaze/)
 
+Agents: the Conductor-vs-Blaze rules and fork workflow are summarized in the repo root
+[`AGENTS.md`](../../AGENTS.md) (section *Fork, Conductor, Blaze, and DBOS*). This file is the longer
+how-to for humans and for Blaze on capable hosts.
+
 Blaze is an alternative Rust toolchain (install: `curl -fsSL https://ix.dev/blaze | sh`). It
 builds this workspace without rustup and incrementally recompiles edited functions. On Linux it
 needs user namespaces or Landlock for sandboxed build scripts; Conductor/Vercel microVMs often
