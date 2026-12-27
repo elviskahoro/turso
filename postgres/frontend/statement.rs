@@ -12,6 +12,7 @@ use turso_core::{
 
 use crate::error::in_failed_sql_transaction_error;
 use crate::row_locks::RowLockPlan;
+use crate::triggers::InsertTriggerPlan;
 use crate::session::{session_state, DeferredExecution};
 use crate::Result;
 use turso_pg_parser::cmdtag::CommandTag;
@@ -214,6 +215,7 @@ pub struct Statement {
     row_lock: Option<RowLockPlan>,
     row_lock_max_rows: Option<usize>,
     row_lock_rows_emitted: usize,
+    insert_trigger: Option<InsertTriggerPlan>,
 }
 
 impl Statement {
@@ -237,7 +239,13 @@ impl Statement {
             row_lock: None,
             row_lock_max_rows: None,
             row_lock_rows_emitted: 0,
+            insert_trigger: None,
         }
+    }
+
+    pub(crate) fn with_insert_trigger(mut self, plan: InsertTriggerPlan) -> Self {
+        self.insert_trigger = Some(plan);
+        self
     }
 
     pub(crate) fn with_row_lock(
@@ -564,6 +572,17 @@ impl Statement {
         waker: Option<&Waker>,
     ) -> Result<StepResult> {
         let result = match result {
+            Ok(StepResult::Row) => {
+                if let Some(plan) = &self.insert_trigger {
+                    let row = self.inner.row().expect("row present after StepResult::Row");
+                    let conn = self.inner.get_connection();
+                    crate::triggers::fire_after_insert_row(conn, plan, row)?;
+                    if plan.suppress_client_rows {
+                        return self.step_inner(waker);
+                    }
+                }
+                Ok(StepResult::Row)
+            }
             Ok(StepResult::Done) => self.apply_post_run(Ok(())).map(|()| StepResult::Done),
             Err(e) => self.apply_post_run(Err(e)).map(|()| StepResult::Done),
             other => other,

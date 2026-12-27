@@ -37,6 +37,7 @@ pub(crate) struct PgSessionState {
     /// text back when it stores the function, and with this the frontend
     /// does not parse the text a second time.
     created_function: Mutex<Option<(String, crate::sql_functions::Definition)>>,
+    created_trigger: Mutex<Option<(String, crate::trigger_catalog::RowTrigger)>>,
     record_types: Mutex<RecordTypes>,
     row_locks: Mutex<Option<std::sync::Arc<RowLockSession>>>,
     notify: NotifySession,
@@ -74,6 +75,25 @@ impl PgSessionState {
         let mut created = self.created_function.lock().unwrap();
         match created.take() {
             Some((kept, definition)) if kept == sql => Some(definition),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn keep_created_trigger(
+        &self,
+        sql: &str,
+        trigger: crate::trigger_catalog::RowTrigger,
+    ) {
+        *self.created_trigger.lock().unwrap() = Some((sql.to_string(), trigger));
+    }
+
+    pub(crate) fn take_created_trigger(
+        &self,
+        sql: &str,
+    ) -> Option<crate::trigger_catalog::RowTrigger> {
+        let mut created = self.created_trigger.lock().unwrap();
+        match created.take() {
+            Some((kept, trigger)) if kept == sql => Some(trigger),
             _ => None,
         }
     }

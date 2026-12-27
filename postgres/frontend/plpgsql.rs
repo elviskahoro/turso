@@ -14,6 +14,7 @@
 //! frontend. Loops, cursors and SELECT ... INTO follow when a body needs
 //! them.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use turso_core::dialect::{CallContext, DialectScalarFunc};
@@ -39,6 +40,14 @@ impl DialectScalarFunc for PlpgsqlFunc {
     }
 }
 
+pub(crate) fn call_trigger_function(
+    connection: &Arc<Connection>,
+    oid: Oid,
+    new_row: &HashMap<String, Value>,
+) -> turso_core::Result<()> {
+    interpreter::call_trigger(oid, connection, new_row)
+}
+
 mod interpreter {
     use super::*;
     use crate::environment::unsupported;
@@ -50,6 +59,7 @@ mod interpreter {
     /// One datum (parameter or DECLARE variable) of the parsed body, by
     /// datum number: `datums[dno]` is the variable PL/pgSQL statements name
     /// by that number.
+    #[derive(Clone)]
     struct DatumInfo {
         name: String,
         /// The DECLARE default expression text, when the datum has one.
@@ -57,6 +67,7 @@ mod interpreter {
         /// The datum's type as a cast target (`text`, `json[]`), so a
         /// substituted parameter has a determined type at SQL compile time.
         type_name: Option<String>,
+        is_recfield: bool,
     }
 
     /// The interpreter's variables, by datum number.
@@ -65,6 +76,8 @@ mod interpreter {
         slots: Vec<Value>,
         /// Variable name (as the parser folded it) to datum number.
         names: HashMap<String, usize>,
+        /// `(record name, field name)` → datum slot for a `RECfield`.
+        rec_fields: HashMap<(String, String), usize>,
     }
 
     /// How a block or statement finished.
@@ -85,6 +98,7 @@ mod interpreter {
             datums: parsed.datums,
             slots: Vec::new(),
             names: HashMap::new(),
+            rec_fields: parsed.rec_fields,
         };
         frame.slots.resize(frame.datums.len(), Value::Null);
         for (dno, datum) in frame.datums.iter().enumerate() {
@@ -171,7 +185,54 @@ mod interpreter {
     /// outermost block.
     struct ParsedBody {
         datums: Vec<DatumInfo>,
+        rec_fields: HashMap<(String, String), usize>,
         action: pg::PLpgSqlStmtBlock,
+    }
+
+    pub(super) fn call_trigger(
+        oid: Oid,
+        connection: &Arc<Connection>,
+        new_row: &HashMap<String, Value>,
+    ) -> turso_core::Result<()> {
+        let (source, param_names, arg_types, return_type_name, _defaults) =
+            definition_parts(connection, oid)?;
+        let parsed = parse_body(&source, &param_names, &arg_types, &return_type_name)?;
+        let rec_fields = parsed.rec_fields.clone();
+        let datums = parsed.datums;
+        let slot_count = datums.len();
+        let mut frame = Frame {
+            datums,
+            slots: vec![Value::Null; slot_count],
+            names: HashMap::new(),
+            rec_fields,
+        };
+        for (index, datum) in frame.datums.iter().enumerate() {
+            frame.names.insert(datum.name.clone(), index);
+            frame
+                .names
+                .insert(datum.name.to_ascii_lowercase(), index);
+        }
+        for ((rec, field), slot) in &parsed.rec_fields {
+            if rec.eq_ignore_ascii_case("new") {
+                if let Some(value) = new_row.get(field).or_else(|| {
+                    new_row
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(field))
+                        .map(|(_, v)| v)
+                }) {
+                    if *slot < frame.slots.len() {
+                        frame.slots[*slot] = value.clone();
+                    }
+                }
+            }
+        }
+        let mut interp = Interp {
+            connection,
+            frame: &mut frame,
+            pending_params: Vec::new(),
+        };
+        let _ = interp.exec_block(&parsed.action)?;
+        Ok(())
     }
 
     /// Parses `source` with libpg_query's PL/pgSQL parser, behind a
@@ -204,23 +265,88 @@ mod interpreter {
             .next()
             .and_then(|raw| raw.function)
             .ok_or_else(|| unsupported("parse of the PL/pgSQL body: no function"))?;
-        let mut datums = Vec::new();
+        fn datum_dno(datum: &pg::PLpgSqlDatum) -> turso_core::Result<i32> {
+            Ok(match &datum.node {
+                Some(pg::p_lpg_sql_datum::Node::Var(var)) => var.dno,
+                Some(pg::p_lpg_sql_datum::Node::Rec(rec)) => rec.dno,
+                Some(pg::p_lpg_sql_datum::Node::Recfield(field)) => field.dno,
+                Some(pg::p_lpg_sql_datum::Node::Row(_)) => {
+                    return Err(unsupported("a PL/pgSQL ROW variable"));
+                }
+                None => return Err(unsupported("an empty PL/pgSQL datum")),
+            })
+        }
+        let max_dno = function
+            .datums
+            .iter()
+            .map(datum_dno)
+            .collect::<turso_core::Result<Vec<_>>>()?
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+        let mut datums = vec![
+            DatumInfo {
+                name: String::new(),
+                default_query: None,
+                type_name: None,
+                is_recfield: false,
+            };
+            max_dno as usize + 1
+        ];
+        let mut rec_by_dno: HashMap<i32, String> = HashMap::new();
         for datum in &function.datums {
+            let dno = datum_dno(datum)? as usize;
             match &datum.node {
                 Some(pg::p_lpg_sql_datum::Node::Var(var)) => {
-                    datums.push(DatumInfo {
+                    datums[dno] = DatumInfo {
                         name: var.refname.clone(),
                         default_query: var.default_val.as_ref().map(|expr| expr.query.clone()),
                         type_name: var.datatype.as_ref().map(|ty| cast_type_name(&ty.typname)),
-                    });
+                        is_recfield: false,
+                    };
                 }
-                _ => return Err(unsupported("a PL/pgSQL ROW or RECORD variable")),
+                Some(pg::p_lpg_sql_datum::Node::Rec(rec)) => {
+                    rec_by_dno.insert(rec.dno, rec.refname.clone());
+                    datums[dno] = DatumInfo {
+                        name: rec.refname.clone(),
+                        default_query: None,
+                        type_name: None,
+                        is_recfield: false,
+                    };
+                }
+                Some(pg::p_lpg_sql_datum::Node::Recfield(field)) => {
+                    datums[dno] = DatumInfo {
+                        name: field.fieldname.clone(),
+                        default_query: None,
+                        type_name: None,
+                        is_recfield: true,
+                    };
+                }
+                _ => {}
             }
+        }
+        let mut rec_fields = HashMap::new();
+        for datum in &function.datums {
+            let Some(pg::p_lpg_sql_datum::Node::Recfield(field)) = &datum.node else {
+                continue;
+            };
+            let slot = field.dno as usize;
+            let parent = rec_by_dno.get(&field.recparentno).cloned().ok_or_else(|| {
+                unsupported(format!(
+                    "PL/pgSQL field {} without a parent record",
+                    field.fieldname
+                ))
+            })?;
+            rec_fields.insert((parent.to_ascii_lowercase(), field.fieldname.to_ascii_lowercase()), slot);
         }
         let action = function
             .action
             .ok_or_else(|| unsupported("parse of the PL/pgSQL body: no block"))?;
-        Ok(ParsedBody { datums, action })
+        Ok(ParsedBody {
+            datums,
+            rec_fields,
+            action,
+        })
     }
 
     struct Interp<'a> {
@@ -884,6 +1010,25 @@ mod interpreter {
                     }
                     let qualified = out.trim_end().ends_with('.');
                     let followed = next_nonspace(bytes, i);
+                    if followed == Some(b'.') {
+                        let mut j = i + 1;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        let field_start = j;
+                        while j < bytes.len() && ident_byte(bytes[j]) {
+                            j += 1;
+                        }
+                        if field_start < j {
+                            let field = sql[field_start..j].to_ascii_lowercase();
+                            if let Some(&slot) = frame.rec_fields.get(&(lower.clone(), field)) {
+                                emit_param(&mut out, &mut params, frame, slot);
+                                i = j;
+                                prev_ident = Some(lower);
+                                continue;
+                            }
+                        }
+                    }
                     let inhibited = inhibit_depths.iter().any(|&d| paren_depth >= d);
                     let set_lhs = set_clause
                         && paren_depth == 0
@@ -940,6 +1085,34 @@ mod tests {
     /// Pins the datum layout the interpreter relies on: parameters first in
     /// declaration order, parser type names (`_json` for `json[]`), and
     /// `initvarnos` holding only the block's DECLARE variables.
+    #[test]
+    fn plpgsql_trigger_body_datums() {
+        use turso_pg_parser::pg_query::protobuf::p_lpg_sql_datum::Node;
+        let sql = "CREATE FUNCTION notifications_function() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    payload text := NEW.destination_uuid || '::' || NEW.topic;
+BEGIN
+    PERFORM pg_notify('ch', payload);
+    RETURN NEW;
+END;
+$$";
+        let result = turso_pg_parser::pg_query::parse_plpgsql_protobuf(sql).unwrap();
+        let function = result.functions[0].function.as_ref().unwrap();
+        let names: Vec<_> = function
+            .datums
+            .iter()
+            .enumerate()
+            .map(|(i, d)| match &d.node {
+                Some(Node::Var(v)) => format!("{i}:var:{}", v.refname),
+                Some(Node::Row(r)) => format!("{i}:row:{}", r.refname),
+                Some(Node::Rec(r)) => format!("{i}:rec:{}", r.refname),
+                Some(Node::Recfield(r)) => format!("{i}:recfield:{}", r.fieldname),
+                None => format!("{i}:none"),
+            })
+            .collect();
+        eprintln!("datums: {names:?}");
+    }
+
     #[test]
     fn plpgsql_datum_layout() {
         use turso_pg_parser::pg_query::protobuf::p_lpg_sql_datum::Node;

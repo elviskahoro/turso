@@ -33,6 +33,8 @@ mod plpgsql;
 mod policies;
 mod refusal;
 mod row_locks;
+mod trigger_catalog;
+mod triggers;
 mod roles;
 mod ruleutils;
 mod runtime;

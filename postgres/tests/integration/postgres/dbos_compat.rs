@@ -52,6 +52,30 @@ fn row_lock_skip_locked_workers_claim_distinct_rows(db: TempDatabase) {
     );
 }
 
+/// DBOS listen-notify migrations install AFTER INSERT triggers that call `pg_notify`.
+#[turso_macros::test]
+fn after_insert_row_trigger_runs_plpgsql(db: TempDatabase) {
+    let conn = db.connect_postgres();
+    conn.execute("CREATE TABLE dbos_notify_t (destination_uuid text, topic text)")
+        .unwrap();
+    conn.execute(
+        "CREATE FUNCTION dbos_notify_t_function() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('dbos_notifications_channel', NEW.destination_uuid || '::' || NEW.topic);
+    RETURN NEW;
+END;
+$$",
+    )
+    .unwrap();
+    conn.execute(
+        "CREATE TRIGGER dbos_notify_t_trigger AFTER INSERT ON dbos_notify_t \
+         FOR EACH ROW EXECUTE FUNCTION dbos_notify_t_function()",
+    )
+    .unwrap();
+    conn.execute("INSERT INTO dbos_notify_t VALUES ('dest', 'topic')")
+        .unwrap();
+}
+
 /// DBOS migrations fire `pg_notify` from triggers; the function and statement must run.
 #[turso_macros::test]
 fn notify_and_pg_notify_execute_without_error(db: TempDatabase) {

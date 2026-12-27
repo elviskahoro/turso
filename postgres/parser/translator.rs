@@ -343,7 +343,9 @@ impl PostgreSQLTranslator {
             // FIXME(pg-triggers): tursopg cannot run PL/pgSQL or C trigger functions, so it refuses
             // every trigger. Calling trigger functions from pg_trigger replaces this.
             NodeRef::CreateTrigStmt(_) => {
-                return Err(ParseError::not_supported("CREATE TRIGGER"));
+                return Err(ParseError::internal_error(
+                    "the frontend runs CREATE TRIGGER itself",
+                ));
             }
             _ => {
                 let error = ParseError::not_supported(node_ref_name(&node));
@@ -8687,6 +8689,7 @@ pub enum FrontendStmt {
     Listen { channel: String },
     /// `UNLISTEN channel` or `UNLISTEN *` when `channel` is `None`.
     Unlisten { channel: Option<String> },
+    CreateTrigger(Box<PgCreateTriggerStmt>),
 }
 
 /// The statement of `parse_result` if the frontend runs it itself, `None` if
@@ -8697,6 +8700,9 @@ pub fn frontend_stmt(
 ) -> Result<Option<FrontendStmt>, ParseError> {
     if let Some(stmt) = try_extract_create_function(sql, parse_result)? {
         return Ok(Some(FrontendStmt::CreateFunction(Box::new(stmt))));
+    }
+    if let Some(stmt) = try_extract_create_trigger(sql, parse_result)? {
+        return Ok(Some(FrontendStmt::CreateTrigger(Box::new(stmt))));
     }
     if let Some(stmt) = crate::type_stmt::try_extract_type_statement(sql, parse_result)? {
         return Ok(Some(FrontendStmt::TypeCatalog(stmt)));
@@ -8865,7 +8871,74 @@ fn try_extract_create_database(parse_result: &ParseResult) -> Option<String> {
     Some(stmt.dbname.clone())
 }
 
-/// A CREATE FUNCTION statement for a function written in SQL.
+/// A CREATE TRIGGER statement handled by the frontend.
+#[derive(Debug, Clone)]
+pub struct PgCreateTriggerStmt {
+    pub name: String,
+    pub table_schema: Option<String>,
+    pub table_name: String,
+    pub function_schema: Option<String>,
+    pub function_name: String,
+    pub for_each_row: bool,
+    pub timing: i32,
+    pub events: i32,
+    pub when_clause: bool,
+    pub columns: Vec<String>,
+    pub is_constraint: bool,
+    pub sql: String,
+}
+
+fn try_extract_create_trigger(
+    sql: &str,
+    parse_result: &ParseResult,
+) -> Result<Option<PgCreateTriggerStmt>, ParseError> {
+    use crate::names::extract_key_columns;
+    use pg_query::protobuf::node::Node;
+    let nodes = parse_result.protobuf.nodes();
+    let Some((NodeRef::CreateTrigStmt(create), ..)) = nodes.first() else {
+        return Ok(None);
+    };
+    let relation = create
+        .relation
+        .as_ref()
+        .ok_or_else(|| ParseError::internal_error("CREATE TRIGGER without a table"))?;
+    let table_schema = (!relation.schemaname.is_empty()).then(|| relation.schemaname.clone());
+    let table_name = relation.relname.clone();
+    let function_parts = extract_key_columns(&create.funcname)?;
+    let (function_schema, function_name) = match function_parts.as_slice() {
+        [name] => (None, name.clone()),
+        [schema, name] => (Some(schema.clone()), name.clone()),
+        parts => {
+            return Err(ParseError::not_supported(format!(
+                "function name {:?} in CREATE TRIGGER",
+                parts
+            )));
+        }
+    };
+    let columns = create
+        .columns
+        .iter()
+        .filter_map(|node| match node.node.as_ref() {
+            Some(Node::String(s)) => Some(s.sval.clone()),
+            _ => None,
+        })
+        .collect();
+    Ok(Some(PgCreateTriggerStmt {
+        name: create.trigname.clone(),
+        table_schema,
+        table_name,
+        function_schema,
+        function_name,
+        for_each_row: create.row,
+        timing: create.timing,
+        events: create.events,
+        when_clause: create.when_clause.is_some(),
+        columns,
+        is_constraint: create.isconstraint,
+        sql: sql.trim().trim_end_matches(';').trim_end().to_string(),
+    }))
+}
+
 #[derive(Debug, Clone)]
 pub struct PgCreateFunctionStmt {
     /// The schema the statement names, None when it names none.
@@ -10058,6 +10131,7 @@ mod tests {
                 FrontendStmt::DropSchema(_) => "drop schema",
                 FrontendStmt::DropRelations(_) => "drop relations",
                 FrontendStmt::CreateFunction(_) => "create function",
+                FrontendStmt::CreateTrigger(_) => "create trigger",
                 FrontendStmt::DropFunction(_) => "drop function",
                 FrontendStmt::Truncate(_) => "truncate",
                 FrontendStmt::RefreshMatview(_) => "refresh matview",
@@ -13958,24 +14032,14 @@ mod tests {
     }
 
     #[test]
-    fn create_trigger_is_refused() {
-        for sql in [
-            "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f()",
-            "CREATE TRIGGER tr AFTER UPDATE OF a ON t FOR EACH ROW WHEN (new.a > 0) EXECUTE FUNCTION s.f('b', '1')",
-            "CREATE OR REPLACE TRIGGER tr BEFORE DELETE ON t FOR EACH STATEMENT EXECUTE FUNCTION f()",
-        ] {
-            let result = PostgreSQLTranslator::new().translate(&crate::parse(sql).unwrap());
-            assert!(
-                matches!(
-                    result,
-                    Err(ParseError::Sqlstate {
-                        sqlstate: ERRCODE_FEATURE_NOT_SUPPORTED,
-                        ..
-                    })
-                ),
-                "{sql}: {result:?}"
-            );
-        }
+    fn create_trigger_runs_in_the_frontend() {
+        let sql = "CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f()";
+        let parsed = crate::parse(sql).unwrap();
+        assert!(matches!(
+            frontend_stmt(sql, &parsed).unwrap(),
+            Some(FrontendStmt::CreateTrigger(_))
+        ));
+        assert!(PostgreSQLTranslator::new().translate(&parsed).is_err());
     }
 
     #[test]

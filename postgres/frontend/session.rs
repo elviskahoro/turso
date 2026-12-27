@@ -443,6 +443,16 @@ fn attach_row_lock(
     stmt
 }
 
+fn attach_insert_trigger(
+    mut stmt: crate::Statement,
+    plan: Option<crate::triggers::InsertTriggerPlan>,
+) -> crate::Statement {
+    if let Some(plan) = plan {
+        stmt = stmt.with_insert_trigger(plan);
+    }
+    stmt
+}
+
 fn prepare_statement(pg_conn: &Arc<PgConnectionInner>, sql: &str) -> Result<crate::Statement> {
     let sql = sql.trim();
     if sql.is_empty() {
@@ -493,6 +503,7 @@ fn prepare_statement_inner(
     let row_lock_plan = crate::row_locks::row_lock_plan_from_stmt(translated.cmd.stmt());
     let mut cmd = translated.cmd;
     let skip_locked_max_rows = crate::row_locks::peel_skip_locked_limit(&mut cmd);
+    let insert_trigger_plan = crate::triggers::peel_insert_for_triggers(&conn, &mut cmd);
     let role = tx_role(cmd.stmt());
     let post_run = tx_state_post_run(pg_conn, cmd.stmt(), role);
 
@@ -500,14 +511,17 @@ fn prepare_statement_inner(
     // DROP COLUMN IF EXISTS of one that is not, succeed without doing anything.
     if translated.missing_ok {
         if let Some(stmt) = alter_column_noop(&conn, &cmd) {
-            return Ok(attach_row_lock(
-                crate::Statement::new(stmt)
-                    .with_result_kind(result_kind)
-                    .with_tx_tracking(conn, tx, role)
-                    .with_query_start_marking(marks_query_start)
-                    .with_post_run(post_run),
-                row_lock_plan,
-                skip_locked_max_rows,
+            return Ok(attach_insert_trigger(
+                attach_row_lock(
+                    crate::Statement::new(stmt)
+                        .with_result_kind(result_kind)
+                        .with_tx_tracking(conn, tx, role)
+                        .with_query_start_marking(marks_query_start)
+                        .with_post_run(post_run),
+                    row_lock_plan,
+                    skip_locked_max_rows,
+                ),
+                insert_trigger_plan,
             ));
         }
     }
@@ -517,14 +531,17 @@ fn prepare_statement_inner(
             .conn
             .prepare_translated_cmd(cmd, &sql)
             .map_err(|error| read_only_transaction_error(error, command))?;
-        return Ok(attach_row_lock(
-            crate::Statement::new(stmt)
-                .with_result_kind(result_kind)
-                .with_tx_tracking(conn, tx, role)
-                .with_query_start_marking(marks_query_start)
-                .with_post_run(post_run),
-            row_lock_plan,
-            skip_locked_max_rows,
+        return Ok(attach_insert_trigger(
+            attach_row_lock(
+                crate::Statement::new(stmt)
+                    .with_result_kind(result_kind)
+                    .with_tx_tracking(conn, tx, role)
+                    .with_query_start_marking(marks_query_start)
+                    .with_post_run(post_run),
+                row_lock_plan,
+                skip_locked_max_rows,
+            ),
+            insert_trigger_plan,
         ));
     }
 
@@ -549,26 +566,29 @@ fn prepare_statement_inner(
             .prepare_translated_cmd(cmd.clone(), &sql)
             .map_err(|error| read_only_transaction_error(error, command))?,
     };
-    Ok(attach_row_lock(
-        crate::Statement::with_deferred(
-            inner,
-            DeferredExecution::new(
-                pg_conn,
-                DeferredOperation::Translated {
-                    prereqs: translated.prereqs,
-                    cmd: Box::new(cmd),
-                    postreqs: translated.postreqs,
-                    sql: sql.into_owned(),
-                },
-                command,
-            ),
-        )
-        .with_result_kind(result_kind)
-        .with_tx_tracking(conn, tx, role)
-        .with_query_start_marking(marks_query_start)
-        .with_post_run(post_run),
-        row_lock_plan,
-        skip_locked_max_rows,
+    Ok(attach_insert_trigger(
+        attach_row_lock(
+            crate::Statement::with_deferred(
+                inner,
+                DeferredExecution::new(
+                    pg_conn,
+                    DeferredOperation::Translated {
+                        prereqs: translated.prereqs,
+                        cmd: Box::new(cmd),
+                        postreqs: translated.postreqs,
+                        sql: sql.into_owned(),
+                    },
+                    command,
+                ),
+            )
+            .with_result_kind(result_kind)
+            .with_tx_tracking(conn, tx, role)
+            .with_query_start_marking(marks_query_start)
+            .with_post_run(post_run),
+            row_lock_plan,
+            skip_locked_max_rows,
+        ),
+        insert_trigger_plan,
     ))
 }
 
@@ -1751,6 +1771,12 @@ impl DeferredOperation {
                         }
                         vec![ast_statement(sql_functions::create_statement(conn, stmt)?)]
                     }
+                    FrontendStmt::CreateTrigger(stmt) => {
+                        if conn.is_tx_read_only() {
+                            return Err(LimboError::ReadOnly);
+                        }
+                        vec![ast_statement(crate::triggers::create_statement(conn, stmt)?)]
+                    }
                     FrontendStmt::DropFunction(stmt) => {
                         if conn.is_tx_read_only() {
                             return Err(LimboError::ReadOnly);
@@ -2927,6 +2953,7 @@ fn try_prepare_special(
         | FrontendStmt::DropSchema(_)
         | FrontendStmt::DropRelations(_)
         | FrontendStmt::CreateFunction(_)
+        | FrontendStmt::CreateTrigger(_)
         | FrontendStmt::DropFunction(_)
         | FrontendStmt::Truncate(_)
         | FrontendStmt::CopyFrom(_)
@@ -3115,6 +3142,7 @@ fn check_frontend_privileges(conn: &Connection, stmt: &FrontendStmt) -> Result<(
                 None,
             ));
         }
+        FrontendStmt::CreateTrigger(_) => return Ok(()),
     };
     Err(LimboError::PermissionDenied(Box::new(denial)))
 }

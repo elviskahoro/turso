@@ -92,7 +92,7 @@ fn schema_namespace(name: &str, qualifier: Option<Qualifier>) -> turso_core::Res
 
 /// The schemas that a function name without a schema is looked up in, first
 /// to last, given the namespaces of the search path.
-fn search_namespaces(search_order: impl IntoIterator<Item = NamespaceRef>) -> Vec<NamespaceId> {
+pub(crate) fn search_namespaces(search_order: impl IntoIterator<Item = NamespaceRef>) -> Vec<NamespaceId> {
     search_order
         .into_iter()
         .filter(|namespace| namespace.database_id == MAIN_DB_ID && !namespace.id.is_root())
@@ -181,8 +181,13 @@ pub(crate) fn create_statement(
         }
     }
     // PostgreSQL checks the types after the existing-function checks, then the body.
-    let has_polymorphic_argument =
-        typer.check_sql_function_types(definition.return_type, &definition.argument_types)?;
+    // `fmgr_sql_validator` rejects pseudo-types such as `trigger`; the PL/pgSQL
+    // validator allows them.
+    let has_polymorphic_argument = if definition.is_plpgsql() {
+        false
+    } else {
+        typer.check_sql_function_types(definition.return_type, &definition.argument_types)?
+    };
     // A PL/pgSQL body is not inlined, so a call to itself cannot loop at
     // compile time the way an inlined SQL function would.
     if !definition.is_plpgsql() {
@@ -196,7 +201,7 @@ pub(crate) fn create_statement(
     if let Some(existing) = existing {
         refuse_replace_of_function_that_an_index_uses(conn, &schema, existing)?;
     }
-    let types = (!has_polymorphic_argument).then(|| ast::FunctionTypes {
+    let types = (!has_polymorphic_argument && !definition.is_plpgsql()).then(|| ast::FunctionTypes {
         parameters: definition
             .argument_types
             .iter()
