@@ -56,38 +56,37 @@ LISTEN/NOTIFY, workflows, and migrations (e.g. dropping `workflow_events` NOTIFY
 When DBOS behavior changes, extend `postgres/tests/integration/postgres/dbos_compat.rs` or the
 probe scenarios—not one-off scripts without tests.
 
-### Git subtree vendoring (how this fork reaches bristol-ventures)
+### Git subtree vendoring (optional monorepo sync)
 
-**This repository is the source of truth.** Downstream repos do not track `elviskahoro/turso`
-directly. They use **git subtree** (squashed imports). Fast-forwarding `main` and `dbos-support`
-here only updates the fork; you must **subtree-pull** to move embedded copies.
+**This repository is the source of truth.** The normal ship step for DBOS work is: commit here,
+push **`main`**, and fast-forward **`dbos-support`** to the same commit. That is enough for most
+tasks. You do **not** need a subtree pull after every change.
 
-| Step | Repository | Prefix | Pull from |
-| --- | --- | --- | --- |
-| 1 | `elviskahoro/warp-agent` | `turso/` | `elviskahoro/turso@dbos-support` |
-| 2 | `SanhedrinTech/bristol-ventures` | `main-projects/warp-agent-stack/` | `elviskahoro/warp-agent@main` |
+Embedded copies (for offline warp-agent-stack builds) are updated with **git subtree** when
+someone wants the monorepo to catch up:
 
-Canonical Warp still lives at `main-projects/warp-agent/warp` in bristol-ventures. The stack
-subtree may omit `warp/` under that prefix; if `git subtree pull` conflicts on
-`main-projects/warp-agent-stack/warp`, delete that path and keep the monorepo layout.
+| Step | Repository | Prefix | Pull from | When |
+| --- | --- | --- | --- | --- |
+| 1 | `elviskahoro/warp-agent` | `turso/` | `elviskahoro/turso@dbos-support` | Optional; stack bundle |
+| 2 | `SanhedrinTech/bristol-ventures` | `main-projects/warp-agent-stack/` | `elviskahoro/warp-agent@main` | Optional; only if asked or the task needs it |
 
-After you ship DBOS work on this fork:
+Canonical Warp in bristol-ventures stays at `main-projects/warp-agent/warp`. A stack subtree pull
+may conflict on `main-projects/warp-agent-stack/warp`; delete that path and keep the monorepo
+layout.
 
 ```bash
 # Requires git-subtree (e.g. dnf install git-subtree) and a full clone (not depth-1).
 
-# 1) elviskahoro/warp-agent
-git fetch tursofork dbos-support   # remote: https://github.com/elviskahoro/turso.git
-git subtree pull --prefix=turso --squash tursofork dbos-support
+git fetch tursofork dbos-support   # https://github.com/elviskahoro/turso.git
+git subtree pull --prefix=turso --squash tursofork dbos-support   # in elviskahoro/warp-agent
 
-# 2) SanhedrinTech/bristol-ventures
-git fetch warpagent main           # remote: https://github.com/elviskahoro/warp-agent.git
-git subtree pull --prefix=main-projects/warp-agent-stack --squash warpagent main
+git fetch warpagent main           # https://github.com/elviskahoro/warp-agent.git
+git subtree pull --prefix=main-projects/warp-agent-stack --squash warpagent main   # in bristol-ventures, if needed
 ```
 
-More detail: `README.md` in `elviskahoro/warp-agent`. Tracked DBOS gaps for the stack often
-live in [bristol-ventures#134](https://github.com/SanhedrinTech/bristol-ventures/issues/134) and
-related issues. Do not open commits or subtree pulls in bristol-ventures unless the user asks.
+See `README.md` in `elviskahoro/warp-agent`. Issue context often lives in
+[bristol-ventures#134](https://github.com/SanhedrinTech/bristol-ventures/issues/134) and related
+issues; fixing them still happens on this fork first.
 
 ## Commands
 
