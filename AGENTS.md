@@ -85,10 +85,9 @@ git fetch warpagent main           # remote: https://github.com/elviskahoro/warp
 git subtree pull --prefix=main-projects/warp-agent-stack --squash warpagent main
 ```
 
-More detail: `README.md` in `elviskahoro/warp-agent` and
-`main-projects/warp-agent-stack/README.md` in bristol-ventures. Tracked DBOS gaps for the stack
-often live in [bristol-ventures#134](https://github.com/SanhedrinTech/bristol-ventures/issues/134)
-and related issues.
+More detail: `README.md` in `elviskahoro/warp-agent`. Tracked DBOS gaps for the stack often
+live in [bristol-ventures#134](https://github.com/SanhedrinTech/bristol-ventures/issues/134) and
+related issues. Do not open commits or subtree pulls in bristol-ventures unless the user asks.
 
 ## Commands
 
