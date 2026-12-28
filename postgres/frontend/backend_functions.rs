@@ -70,6 +70,10 @@ pub(crate) const PORTS: &[Port] = &[
     Port::new("set_config_by_name", PortFn::Backend(set_config_by_name)),
     Port::new("pg_notify", PortFn::Backend(pg_notify)),
     Port::new(
+        "pg_advisory_xact_lock_int8",
+        PortFn::Backend(pg_advisory_xact_lock_int8),
+    ),
+    Port::new(
         "pg_try_advisory_xact_lock_int8",
         PortFn::Backend(pg_try_advisory_xact_lock_int8),
     ),
@@ -497,6 +501,23 @@ fn get_expr_worker(conn: &Connection, expr: &Value, relid: &Value, pretty: bool)
         ));
     };
     Ok(datum::text(&text))
+}
+
+/// `pg_advisory_xact_lock(bigint)` — blocking transaction-scoped advisory lock.
+fn pg_advisory_xact_lock_int8(conn: &Connection, args: &[Register]) -> Result<Value> {
+    let key = match args[0].get_value() {
+        Value::Null => {
+            return Err(ereport(
+                ERRCODE_NULL_VALUE_NOT_ALLOWED,
+                "advisory lock key cannot be NULL",
+            ))
+        }
+        value => datum::get_int64(value),
+    };
+    let state = crate::session::session_state(conn)?;
+    let session = state.advisory_xact_session(conn);
+    session.lock(key);
+    Ok(Value::Null)
 }
 
 /// `pg_try_advisory_xact_lock(bigint)` — non-blocking transaction-scoped advisory lock.

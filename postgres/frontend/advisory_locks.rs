@@ -1,4 +1,5 @@
-//! Transaction-scoped advisory locks (`pg_try_advisory_xact_lock`), process-wide per database file.
+//! Transaction-scoped advisory locks (`pg_advisory_xact_lock`, `pg_try_advisory_xact_lock`),
+//! process-wide per database file.
 //!
 //! DBOS uses these to serialize queue claims against shared concurrency budgets. Locks are held
 //! until the owning connection's transaction ends, matching PostgreSQL's xact-scoped advisory locks.
@@ -51,6 +52,13 @@ impl AdvisoryXactSession {
         true
     }
 
+    /// PostgreSQL `pg_advisory_xact_lock`: blocks until the lock is acquired.
+    pub(crate) fn lock(&self, key: i64) {
+        while !self.try_lock(key) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     pub(crate) fn release_all(&self) {
         let keys = std::mem::take(&mut *self.held.lock());
         if keys.is_empty() {
@@ -66,5 +74,38 @@ impl AdvisoryXactSession {
                 registry.remove(&registry_key);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn lock_blocks_until_peer_releases() {
+        let a = AdvisoryXactSession::new("lock-test-db");
+        let b = Arc::new(AdvisoryXactSession::new("lock-test-db"));
+        assert!(a.try_lock(77));
+        let waiter = Arc::clone(&b);
+        let handle = thread::spawn(move || {
+            waiter.lock(77);
+        });
+        thread::sleep(Duration::from_millis(30));
+        assert!(
+            !handle.is_finished(),
+            "second session should block on the held xact lock"
+        );
+        a.release_all();
+        let started = Instant::now();
+        handle.join().expect("waiter thread");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "waiter should unblock promptly after release"
+        );
+        assert!(b.try_lock(77));
+        b.release_all();
     }
 }

@@ -152,6 +152,15 @@ fn dbos_parallel_unnest_zip_arrays(db: TempDatabase) {
     );
 }
 
+/// dbos-mojo serializes schema migrations with `pg_advisory_xact_lock(7283001)`.
+#[turso_macros::test]
+fn pg_advisory_xact_lock_is_available(db: TempDatabase) {
+    let conn = db.connect_postgres();
+    conn.execute("BEGIN").unwrap();
+    rows(&conn, "SELECT pg_advisory_xact_lock(7283001::bigint)");
+    conn.execute("COMMIT").unwrap();
+}
+
 /// DBOS background jobs and rate-limited queue claims use `pg_try_advisory_xact_lock`.
 #[turso_macros::test]
 fn pg_try_advisory_xact_lock_is_available(db: TempDatabase) {
