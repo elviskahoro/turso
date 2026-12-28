@@ -161,6 +161,18 @@ fn pg_advisory_xact_lock_is_available(db: TempDatabase) {
     conn.execute("COMMIT").unwrap();
 }
 
+/// Catalog lists session and xact advisory helpers; each internal `prosrc` must resolve.
+#[turso_macros::test]
+fn advisory_lock_functions_are_wired(db: TempDatabase) {
+    let conn = db.connect_postgres();
+    conn.execute("BEGIN").unwrap();
+  rows(&conn, "SELECT pg_advisory_xact_lock(1, 2)");
+    rows(&conn, "SELECT pg_try_advisory_xact_lock_shared(3::bigint)");
+    rows(&conn, "SELECT pg_try_advisory_lock(4, 5)");
+    conn.execute("COMMIT").unwrap();
+    rows(&conn, "SELECT pg_advisory_unlock_all()");
+}
+
 /// DBOS background jobs and rate-limited queue claims use `pg_try_advisory_xact_lock`.
 #[turso_macros::test]
 fn pg_try_advisory_xact_lock_is_available(db: TempDatabase) {
