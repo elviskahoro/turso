@@ -49,9 +49,9 @@ LISTEN/NOTIFY, workflows, and migrations (e.g. dropping `workflow_events` NOTIFY
 
 - Integration probes: `cargo test -p turso_pg_tests dbos_compat`
 - Build server: `cargo build -p tursopg --release`
-- E2E harness (often under `.context/tmp/`, gitignored): `dbos-tursopg-probe` with
-  `DBOS_SYSTEM_DATABASE_URL` pointing at a running `tursopg`; `PROBE_LISTEN=true` exercises the
-  listen/notify path.
+- E2E harness: `postgres/dbos_tursopg_probe/` (`cargo run --manifest-path postgres/dbos_tursopg_probe/Cargo.toml`)
+  with `DBOS_SYSTEM_DATABASE_URL` pointing at a running `tursopg`; `PROBE_LISTEN=true` exercises the
+  listen/notify path. See `postgres/docs/dbos-extended-probe.md`.
 
 When DBOS behavior changes, extend `postgres/tests/integration/postgres/dbos_compat.rs` or the
 probe scenarios—not one-off scripts without tests.
