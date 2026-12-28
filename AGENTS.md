@@ -56,6 +56,40 @@ LISTEN/NOTIFY, workflows, and migrations (e.g. dropping `workflow_events` NOTIFY
 When DBOS behavior changes, extend `postgres/tests/integration/postgres/dbos_compat.rs` or the
 probe scenarios—not one-off scripts without tests.
 
+### Git subtree vendoring (how this fork reaches bristol-ventures)
+
+**This repository is the source of truth.** Downstream repos do not track `elviskahoro/turso`
+directly. They use **git subtree** (squashed imports). Fast-forwarding `main` and `dbos-support`
+here only updates the fork; you must **subtree-pull** to move embedded copies.
+
+| Step | Repository | Prefix | Pull from |
+| --- | --- | --- | --- |
+| 1 | `elviskahoro/warp-agent` | `turso/` | `elviskahoro/turso@dbos-support` |
+| 2 | `SanhedrinTech/bristol-ventures` | `main-projects/warp-agent-stack/` | `elviskahoro/warp-agent@main` |
+
+Canonical Warp still lives at `main-projects/warp-agent/warp` in bristol-ventures. The stack
+subtree may omit `warp/` under that prefix; if `git subtree pull` conflicts on
+`main-projects/warp-agent-stack/warp`, delete that path and keep the monorepo layout.
+
+After you ship DBOS work on this fork:
+
+```bash
+# Requires git-subtree (e.g. dnf install git-subtree) and a full clone (not depth-1).
+
+# 1) elviskahoro/warp-agent
+git fetch tursofork dbos-support   # remote: https://github.com/elviskahoro/turso.git
+git subtree pull --prefix=turso --squash tursofork dbos-support
+
+# 2) SanhedrinTech/bristol-ventures
+git fetch warpagent main           # remote: https://github.com/elviskahoro/warp-agent.git
+git subtree pull --prefix=main-projects/warp-agent-stack --squash warpagent main
+```
+
+More detail: `README.md` in `elviskahoro/warp-agent` and
+`main-projects/warp-agent-stack/README.md` in bristol-ventures. Tracked DBOS gaps for the stack
+often live in [bristol-ventures#134](https://github.com/SanhedrinTech/bristol-ventures/issues/134)
+and related issues.
+
 ## Commands
 
 ```bash
